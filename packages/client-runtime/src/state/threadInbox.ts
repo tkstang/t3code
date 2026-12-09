@@ -199,7 +199,12 @@ const STALE_EXIT_MS = 60_000;
  * `observe` when the shells or the snapshot version change, or with null while the beta
  * is off. Its result stays fixed, so a list built from it can be cached.
  */
-export function createInboxReturnTracker() {
+export function createInboxReturnTracker(
+  options: {
+    /** Pinned threads also wait in Working, so their return gets the same grace. */
+    readonly pinnedThreadsWork?: boolean;
+  } = {},
+) {
   const keyOf = (thread: ThreadKeyInput) => `${thread.environmentId}:${thread.id}`;
   const states = new Map<
     string,
@@ -297,7 +302,7 @@ export function createInboxReturnTracker() {
         const excluded =
           thread.archivedAt != null ||
           thread.deletedAt != null ||
-          thread.pinnedAt != null ||
+          (options.pinnedThreadsWork !== true && thread.pinnedAt != null) ||
           thread.settledOverride === "settled" ||
           effectiveSnoozed(thread, { now: observedAt });
         // Only shelf placement is held: execution state and attention requests stay authoritative.

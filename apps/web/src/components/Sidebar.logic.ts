@@ -507,6 +507,67 @@ export function resolveSidebarReorderableThreadKeys(input: {
 }
 
 /**
+ * Order keys that let a group's first listed member stand in for the group's place. A group sits
+ * at its first place in the section, which can belong to a member away in Working. Drop bounds
+ * read the first listed member, so it takes that place's key and a drop beside the group lands
+ * where the group shows. Only members listed after an away member are returned.
+ */
+export function standInGroupLeadKeys<
+  T extends { readonly group?: { readonly id: string } | null | undefined },
+>(input: {
+  /** The section in order, including working threads that keep a place in it. */
+  readonly places: readonly T[];
+  readonly listed: ReadonlySet<T>;
+  readonly keyOf: (thread: T) => string | null | undefined;
+  readonly idOf: (thread: T) => string;
+}): Map<string, string> {
+  const keys = new Map<string, string>();
+  const anchors = new Map<string, T>();
+  const placed = new Set<string>();
+  for (const thread of input.places) {
+    const group = thread.group?.id;
+    if (group === undefined || placed.has(group)) continue;
+    const anchor = anchors.get(group) ?? thread;
+    anchors.set(group, anchor);
+    if (!input.listed.has(thread)) continue;
+    placed.add(group);
+    const key = input.keyOf(anchor);
+    if (anchor !== thread && key != null) keys.set(input.idOf(thread), key);
+  }
+  return keys;
+}
+
+/**
+ * Drop planning keys while the row `movedId` is dragged. Stand-ins are found as if the row had
+ * already left, so its group's next listed member stands in for the group. `anchorAway` is set
+ * when the row's group holds its place through a member away in Working: that member keeps the
+ * place, so no heir has to inherit the dragged row's key.
+ */
+export function dragKeysWithStandIns<
+  T extends { readonly group?: { readonly id: string } | null | undefined },
+>(input: {
+  readonly places: readonly T[];
+  readonly listed: ReadonlySet<T>;
+  /** Each row's own key, without stand-ins. */
+  readonly baseKeys: ReadonlyMap<string, string | null | undefined>;
+  readonly idOf: (thread: T) => string;
+  readonly movedId: string;
+}): { readonly keysById: Map<string, string | null | undefined>; readonly anchorAway: boolean } {
+  const standIns = (listed: ReadonlySet<T>) =>
+    standInGroupLeadKeys({
+      places: input.places,
+      listed,
+      keyOf: (thread) => input.baseKeys.get(input.idOf(thread)),
+      idOf: input.idOf,
+    });
+  const remaining = new Set([...input.listed].filter((row) => input.idOf(row) !== input.movedId));
+  return {
+    keysById: new Map([...input.baseKeys, ...standIns(remaining)]),
+    anchorAway: standIns(input.listed).has(input.movedId),
+  };
+}
+
+/**
  * `count` new order keys, in order, for rows dropped between the `bounds` threads. Null when a
  * bounding thread has no stored key or the keys leave no room.
  */
