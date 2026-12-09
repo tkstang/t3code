@@ -206,7 +206,8 @@ export function SidebarThreadGroup(props: {
   const settled = section === "settled";
   const snoozed = section === "snoozed";
   // Pinning promotes snoozed and settled threads, so those sections do not offer it.
-  const pinnable = !settled && !snoozed;
+  // A heading in Working lists only the members that are away working; pin those one by one.
+  const pinnable = !settled && !snoozed && section !== "working";
   const m = useMessages();
   const [presets, setPresets] = useState<readonly SnoozePreset[]>([]);
   const [destinations, setDestinations] = useState<readonly ThreadGroupDestination[]>([]);

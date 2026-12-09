@@ -23,6 +23,8 @@ import {
   resolveSidebarDropTarget,
   sidebarMarkerId,
   planSidebarGroupMove,
+  dragKeysWithStandIns,
+  standInGroupLeadKeys,
   planSidebarThreadDrop,
   resolveSidebarReorderableThreadKeys,
   sortPinnedThreadsForSidebar,
@@ -1111,5 +1113,69 @@ describe("resolveScopedNewThreadProjectRef", () => {
         viewed: { environmentId: "env-remote", projectId: "api-remote" },
       }),
     ).toBe(remote);
+  });
+});
+
+describe("standInGroupLeadKeys", () => {
+  it("gives a group's first listed member the key of the place its away lead holds", () => {
+    const group = { id: "group" };
+    const rows = {
+      before: { id: "before", key: "b", group: null },
+      lead: { id: "lead", key: "c", group },
+      second: { id: "second", key: "g", group },
+      third: { id: "third", key: "h", group },
+      listedLead: { id: "listedLead", key: "k", group: { id: "other" } },
+    };
+    const places = Object.values(rows);
+    const standIns = (away: readonly (typeof places)[number][]) =>
+      standInGroupLeadKeys({
+        places,
+        listed: new Set(places.filter((row) => !away.includes(row))),
+        keyOf: (row) => row.key,
+        idOf: (row) => row.id,
+      });
+    expect([...standIns([rows.lead])]).toEqual([["second", "c"]]);
+    expect([...standIns([rows.lead, rows.second])]).toEqual([["third", "c"]]);
+    // A group whose lead is listed, or that has no listed member, needs no stand-in.
+    expect([...standIns([rows.second])]).toEqual([]);
+    expect([...standIns([rows.lead, rows.second, rows.third])]).toEqual([]);
+  });
+});
+
+describe("dragKeysWithStandIns", () => {
+  const group = { id: "group" };
+  const lead = { id: "lead", group };
+  const second = { id: "second", group };
+  const third = { id: "third", group };
+  const other = { id: "other", group: null };
+  const places = [other, lead, second, third];
+  const baseKeys = new Map([
+    ["other", "a"],
+    ["lead", "c"],
+    ["second", "g"],
+    ["third", "k"],
+  ]);
+  const drag = (movedId: string) =>
+    dragKeysWithStandIns({
+      places,
+      listed: new Set([other, second, third]),
+      baseKeys,
+      idOf: (row) => row.id,
+      movedId,
+    });
+
+  it("lets the next member stand in for a group whose lead is away while its first row moves", () => {
+    const moved = drag("second");
+    expect(moved.anchorAway).toBe(true);
+    expect(moved.keysById.get("third")).toBe("c");
+    // The moved row keeps its own key, so nothing inherits the away lead's key.
+    expect(moved.keysById.get("second")).toBe("g");
+  });
+
+  it("keeps the usual stand-in when an unrelated row moves", () => {
+    const moved = drag("other");
+    expect(moved.anchorAway).toBe(false);
+    expect(moved.keysById.get("second")).toBe("c");
+    expect(moved.keysById.get("third")).toBe("k");
   });
 });
