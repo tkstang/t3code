@@ -45,10 +45,16 @@ export function adjacentGroupMembers<T extends Grouped>(
 }
 
 // A pinned member keeps the whole group in Pinned. Snoozed and settled members are not passed in:
-// those decisions stay per thread.
-export function placePinnedGroups<T extends Grouped>(pinned: T[], active: T[]) {
+// those decisions stay per thread. `pinnedElsewhere` are pinned members listed in another section
+// for now, such as Working, that still hold their group's place.
+export function placePinnedGroups<T extends Grouped>(
+  pinned: T[],
+  active: T[],
+  pinnedElsewhere: readonly T[] = [],
+) {
   const pinnedGroups = new Set<string>();
-  for (const thread of pinned) if (thread.group) pinnedGroups.add(thread.group.id);
+  for (const thread of [...pinned, ...pinnedElsewhere])
+    if (thread.group) pinnedGroups.add(thread.group.id);
   if (pinnedGroups.size === 0) return;
   const stay: T[] = [];
   for (const thread of active.splice(0)) {
