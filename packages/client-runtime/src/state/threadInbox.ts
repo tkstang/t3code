@@ -229,7 +229,12 @@ interface InboxTrackState {
 
 const EMPTY_INBOX_RETURNS: ReadonlyMap<string, number> = new Map();
 
-export function createInboxReturnTracker() {
+export function createInboxReturnTracker(
+  options: {
+    /** Pinned threads also wait in Working, so their return gets the same grace. */
+    readonly pinnedThreadsWork?: boolean;
+  } = {},
+) {
   const keyOf = (thread: ThreadKeyInput) => `${thread.environmentId}:${thread.id}`;
   const states = new Map<string, InboxTrackState>();
   const returns = new Map<string, number>();
@@ -366,7 +371,7 @@ export function createInboxReturnTracker() {
           const excluded =
             thread.archivedAt != null ||
             thread.deletedAt != null ||
-            thread.pinnedAt != null ||
+            (options.pinnedThreadsWork !== true && thread.pinnedAt != null) ||
             thread.settledOverride === "settled" ||
             effectiveSnoozed(thread, {
               // oxlint-disable-next-line effecttsgo/global-date -- Snooze checks compare wall-clock ISO times.
