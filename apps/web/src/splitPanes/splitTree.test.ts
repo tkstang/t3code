@@ -129,9 +129,17 @@ describe("drawing and resizing", () => {
 });
 
 describe("where a drop lands", () => {
-  const grid = { width: 1600, height: 1000 };
-  const drop = (root: PaneNode, id: string, x: number, y: number, canAdd = true) => {
+  const big = { width: 1600, height: 1000 };
+  /** What dropping `dragged` at a point of pane `id` does: its mode and the layout it makes. */
+  const drop = (
+    root: PaneNode,
+    id: string,
+    x: number,
+    y: number,
+    { dragged = ["d"], grid = big }: { dragged?: string[]; grid?: typeof big } = {},
+  ) => {
     const rect = treeGeometry(root).panes.get(scopedThreadKey(ref(id)))!;
+    const refs = dragged.map(ref);
     const hit = resolveDrop({
       root,
       ref: ref(id),
@@ -143,32 +151,57 @@ describe("where a drop lands", () => {
       },
       grid,
       point: { x, y },
-      canAdd,
+      dragged: refs,
     });
-    return hit?.kind === "place" ? show(placeRefs(root, hit.placement, [ref("d")])) : hit?.kind;
+    if (hit === null) return "nothing";
+    if (hit.kind === "show") return hit.noRoom ? "show (no room)" : "show";
+    const next = placeRefs(root, hit.placement, refs)!;
+    if (refs.length === 1) {
+      // The preview is exactly where the pane is then drawn.
+      const drawn = treeGeometry(fitTree(next, grid)).panes.get(scopedThreadKey(refs[0]!));
+      expect(hit.preview).toEqual({
+        ...drawn,
+        w: expect.closeTo(drawn!.w),
+        h: expect.closeTo(drawn!.h),
+      });
+    }
+    return `${hit.placement.mode}: ${show(next)}`;
   };
 
   it("splits a lone pane toward the nearest edge, wherever the drop is", () => {
-    expect(drop(A, "a", 60, 500)).toBe("d | a");
-    expect(drop(A, "a", 1000, 480)).toBe("a | d");
-    expect(drop(A, "a", 800, 200)).toBe("d / a");
-    expect(drop(A, "a", 800, 900)).toBe("a / d");
+    expect(drop(A, "a", 60, 500)).toBe("half: d | a");
+    expect(drop(A, "a", 1000, 480)).toBe("half: a | d");
+    expect(drop(A, "a", 800, 200)).toBe("half: d / a");
+    expect(drop(A, "a", 800, 900)).toBe("half: a / d");
   });
 
   it("in a split, adds a full pane at the very edge, halves further in, shows in the middle", () => {
     const root = row(A, B);
     const middle = 1200;
-    expect(drop(root, "b", middle, 1000 - BESIDE_BAND_PX / 2)).toBe("(a | b) / d");
-    expect(drop(root, "b", middle, 1000 - BESIDE_BAND_PX * 2)).toBe("a | (b / d)");
+    expect(drop(root, "b", middle, 1000 - BESIDE_BAND_PX / 2)).toBe("beside: (a | b) / d");
+    expect(drop(root, "b", middle, 1000 - BESIDE_BAND_PX * 2)).toBe("half: a | (b / d)");
+    expect(drop(root, "b", 800 + BESIDE_BAND_PX / 2, 500)).toBe("beside: a | d | b");
+    expect(drop(root, "b", 800 + BESIDE_BAND_PX * 2, 500)).toBe("half: a | d | b");
     expect(drop(root, "b", middle, 500)).toBe("show");
   });
 
-  it("offers only what leaves every pane its minimum, and no new pane at the cap", () => {
-    // Four columns of 400px: none can be halved side by side, but there is room for a fifth.
+  it("previews the place the saved weights give, not the ones raised to fit", () => {
+    const saved = resizeBranch(row(A, B), { path: [], index: 0 }, 0.1, 4000);
+    expect(drop(saved, "a", 5, 500)).toBe("beside: d | a | b");
+  });
+
+  it("offers only what leaves every pane its minimum, and says when an edge has no room", () => {
+    // Half of a 400px column is too narrow, so its neighbours give up the rest; a sixth cannot fit.
     const four = row(A, B, C, leaf(ref("x")));
-    expect(drop(four, "a", 60, 500)).toBe("d | a | b | c | x");
+    expect(drop(four, "a", 60, 500)).toBe("half: d | a | b | c | x");
     const five = row(A, B, C, leaf(ref("x")), leaf(ref("y")));
-    expect(drop(five, "a", 60, 500)).toBe("show");
-    expect(drop(four, "a", 60, 500, false)).toBe("show");
+    expect(drop(five, "a", 60, 500)).toBe("show (no room)");
+    expect(drop(four, "a", 60, 500, { dragged: [] })).toBe("show (no room)");
+  });
+
+  it("moves an open pane where a new one would not fit, and leaves one dropped on itself", () => {
+    const five = row(A, B, C, leaf(ref("x")), leaf(ref("y")));
+    expect(drop(five, "a", 10, 500, { dragged: ["c"] })).toBe("beside: c | a | b | x | y");
+    expect(drop(five, "a", 10, 10, { dragged: ["a"] })).toBe("nothing");
   });
 });

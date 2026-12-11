@@ -18,6 +18,7 @@ export const SPLIT_COPY = {
   newColumn: "New column",
   newRow: "New row",
   showHere: "Show here",
+  showHereNoRoom: "No room to split here: show instead",
   hiddenByFilter: "Hidden by the current filter.",
   hostUnreachable: "This thread's host is not connected to this app.",
   hostReconnecting: "Connecting to this thread’s host…",
