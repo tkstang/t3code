@@ -392,3 +392,88 @@ it("a route-owned shortcut bound only in editable focus still runs after its pan
   );
   await vi.waitFor(() => expect(isOpen(refs[1]!)).toBe(true));
 });
+
+const sidebarRow = (ref: ScopedThreadRef) =>
+  document.querySelector<HTMLElement>(`[data-sidebar-row="${scopedThreadKey(ref)}"]`);
+const panes = () => useSplitPanesStore.getState().splits.map((split) => split.panes);
+
+/** Drags a sidebar thread with real mouse input to where `to` says, then releases. */
+async function dragRowTo(ref: ScopedThreadRef, to: () => { x: number; y: number }) {
+  await vi.waitFor(() => expect(sidebarRow(ref)).not.toBeNull());
+  const box = sidebarRow(ref)!.getBoundingClientRect();
+  const y = box.top + box.height / 2;
+  const mouse = { button: "left", buttons: 1 } as const;
+  const at = (x: number, top: number) => ({ type: "mouseMoved" as const, x, y: top });
+  await cdp().send("Input.dispatchMouseEvent", at(box.left + 60, y));
+  await cdp().send("Input.dispatchMouseEvent", {
+    ...at(box.left + 60, y),
+    ...mouse,
+    type: "mousePressed",
+    clickCount: 1,
+  });
+  // Just past the sidebar's edge, the zones are already there to aim at.
+  await cdp().send("Input.dispatchMouseEvent", { ...at(box.left + 80, y), ...mouse });
+  await cdp().send("Input.dispatchMouseEvent", { ...at(box.right + 60, y), ...mouse });
+  await vi.waitFor(() => expect(document.querySelector("[data-split-drop-zones]")).not.toBeNull());
+  const end = to();
+  await cdp().send("Input.dispatchMouseEvent", { ...at(end.x, end.y), ...mouse });
+  await cdp().send("Input.dispatchMouseEvent", {
+    ...at(end.x, end.y),
+    type: "mouseReleased",
+    button: "left",
+    clickCount: 1,
+  });
+}
+
+it("a sidebar thread dropped anywhere on the chat opens on that side, and on the composer does not", async () => {
+  const [a, b, c] = ["thread-drop-a", "thread-drop-b", "thread-drop-c"].map((id) =>
+    threadWithHistory(id, 1),
+  ) as [ReturnType<typeof threadWithHistory>, ...ReturnType<typeof threadWithHistory>[]];
+  const refs = [a, b!, c!].map((thread) => scopeThreadRef(ENVIRONMENT_ID, thread.id));
+  using _style = useAppCss();
+  await using _app = await openSplit([a, b!, c!], [], refs[0]!, [1400, 900]);
+  await expect.element(page.getByText(`Answer 0 for ${a.id}.`)).toBeVisible();
+  const main = () => document.querySelector('[data-slot="sidebar-inset"]')!.getBoundingClientRect();
+
+  // The composer still takes the thread as context.
+  await dragRowTo(refs[1]!, () => {
+    const form = document
+      .querySelector('[data-chat-composer-form="true"]')!
+      .getBoundingClientRect();
+    return { x: form.left + form.width / 2, y: form.top + form.height / 2 };
+  });
+  expect(panes()).toEqual([]);
+
+  // 60px past the sidebar is enough to open B on the left.
+  await dragRowTo(refs[1]!, () => ({ x: main().left + 60, y: 300 }));
+  await vi.waitFor(() => expect(panes()).toEqual([[refs[1], refs[0]]]));
+  await expect.element(page.getByText(`Answer 0 for ${b!.id}.`)).toBeVisible();
+
+  // In the split, the right side of the first pane opens C between the two.
+  await dragRowTo(refs[2]!, () => {
+    const first = document.querySelector('[data-split-pane-slot="0"]')!.getBoundingClientRect();
+    return { x: first.right - 40, y: 300 };
+  });
+  await vi.waitFor(() => expect(panes()).toEqual([[refs[1], refs[2], refs[0]]]));
+});
+
+it("Option-click opens a sidebar thread beside the one on screen; a plain click still navigates", async () => {
+  const a = threadWithHistory("thread-alt-a", 1);
+  const b = threadWithHistory("thread-alt-b", 1);
+  const refs = [a, b].map((thread) => scopeThreadRef(ENVIRONMENT_ID, thread.id));
+  await using app = await openSplit([a, b], [], refs[0]!);
+  await expect.element(page.getByText(`Answer 0 for ${a.id}.`)).toBeVisible();
+  await vi.waitFor(() => expect(sidebarRow(refs[1]!)).not.toBeNull());
+
+  await userEvent.click(sidebarRow(refs[1]!)!, { modifiers: ["Alt"] });
+  await vi.waitFor(() => expect(panes()).toEqual([[refs[0], refs[1]]]));
+  expect(app.router.history.location.pathname).toBe(`/${ENVIRONMENT_ID}/${a.id}`);
+  await vi.waitFor(() => expect(embeddedPane(b.id)).not.toBeNull());
+
+  // Already in the split: the click is the sidebar's, which focuses B's pane.
+  await userEvent.click(sidebarRow(refs[1]!)!, { modifiers: ["Alt"] });
+  await vi.waitFor(() =>
+    expect(app.router.history.location.pathname).toBe(`/${ENVIRONMENT_ID}/${b.id}`),
+  );
+  expect(panes()).toEqual([[refs[0], refs[1]]]);
+});
