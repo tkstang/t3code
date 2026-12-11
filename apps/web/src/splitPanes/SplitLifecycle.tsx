@@ -28,15 +28,17 @@ export interface PaneLifecycle {
  * routed view never disagree within a render. A thread is judged only from a live shell snapshot
  * (or its own detail once the snapshot no longer lists it), never while its host is unreachable.
  */
-export function usePaneLifecycle(ref: ScopedThreadRef): PaneLifecycle {
+export function usePaneLifecycle(ref: ScopedThreadRef | null): PaneLifecycle {
   const shell = useQuietThreadShell(ref);
-  const shellStatus = useEnvironmentShellStatus(ref.environmentId);
-  const environmentUnreachable = useAtomValue(environmentUnreachableAtom(ref.environmentId));
+  const shellStatus = useEnvironmentShellStatus(ref?.environmentId ?? null);
+  const environmentUnreachable = useAtomValue(
+    environmentUnreachableAtom(ref?.environmentId ?? null),
+  );
   const connected = useConnectedEnvironmentIds();
   // Only an unlisted thread (archived, deleted, or not yet listed) needs its own detail read.
   const unlistedDetail = useEnvironmentThread(
-    shell === null ? ref.environmentId : null,
-    shell === null ? ref.threadId : null,
+    shell === null && ref !== null ? ref.environmentId : null,
+    shell === null && ref !== null ? ref.threadId : null,
   );
   const renderState = resolveThreadRouteRenderState({
     bootstrapComplete: isThreadRouteSnapshotAuthoritative(shellStatus),
@@ -55,7 +57,8 @@ export function usePaneLifecycle(ref: ScopedThreadRef): PaneLifecycle {
       verdict: { kind: "replace", to: scopeThreadRef(handoff.environmentId, handoff.threadId) },
     };
   }
-  return { renderState, verdict: renderState === "missing" ? { kind: "remove" } : null };
+  const gone = ref !== null && renderState === "missing";
+  return { renderState, verdict: gone ? { kind: "remove" } : null };
 }
 
 /**
