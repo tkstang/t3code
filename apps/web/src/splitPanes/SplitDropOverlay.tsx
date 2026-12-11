@@ -4,6 +4,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { useLayoutEffect, useRef, useState } from "react";
 
 import {
+  readThreadContextDragGhost,
   THREAD_CONTEXT_DROP_EVENT,
   threadContextDropTargetProps,
   type ThreadContextDragGhost,
@@ -15,7 +16,7 @@ import { toastManager } from "../components/ui/toast";
 import { cn } from "../lib/utils";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { SPLIT_COPY } from "./copy";
-import { MAX_SPLIT_PANES } from "./splitPanes.logic";
+import { refsWithRoom } from "./splitPanes.logic";
 import { useSplitPanesStore } from "./splitPanesStore";
 import {
   type DropHit,
@@ -40,7 +41,7 @@ type Hit =
     };
 
 interface OverlayProps {
-  /** The split as drawn, or the one thread on screen as a lone leaf. */
+  /** The saved split, or the one thread on screen as a lone leaf. */
   readonly root: PaneNode;
   readonly routeRef: ScopedThreadRef;
 }
@@ -59,8 +60,9 @@ function hitTest(
   overlay: HTMLElement,
   root: PaneNode,
   routeRef: ScopedThreadRef,
-  point: { readonly x: number; readonly y: number },
+  ghost: ThreadContextDragGhost,
 ): Hit | null {
+  const point = ghost;
   const grid = overlay.getBoundingClientRect();
   const inSplit = root.kind === "branch";
   const host = inSplit
@@ -100,7 +102,7 @@ function hitTest(
     pane: { left: pane.left, top: pane.top, width: pane.width, height: bottom - pane.top },
     grid,
     point,
-    canAdd: leavesOf(root).length < MAX_SPLIT_PANES,
+    dragged: refsWithRoom(root, ghost.refs),
   });
   if (drop === null) return null;
   const preview =
@@ -121,7 +123,7 @@ function hitTest(
 }
 
 function dropLabel(drop: DropHit): string {
-  if (drop.kind === "show") return SPLIT_COPY.showHere;
+  if (drop.kind === "show") return drop.noRoom ? SPLIT_COPY.showHereNoRoom : SPLIT_COPY.showHere;
   const { mode, side } = drop.placement;
   if (mode === "half") return SPLIT_COPY.splitPane[side];
   return sideAxis(side) === "row" ? SPLIT_COPY.newColumn : SPLIT_COPY.newRow;
@@ -160,6 +162,10 @@ function ActiveOverlay(props: OverlayProps & { readonly ghost: ThreadContextDrag
   }, [composer]);
 
   useThreadContextDrop(overlayRef, routeRef.environmentId, "split", (refs) => {
+    // Measured again: the release can land away from the last move, or after a scroll.
+    const released = readThreadContextDragGhost() ?? ghost;
+    const overlay = overlayRef.current;
+    const hit = overlay ? hitTest(overlay, root, routeRef, released) : null;
     if (hit === null) return;
     if (hit.kind === "composer") {
       hit.composer.dispatchEvent(new CustomEvent(THREAD_CONTEXT_DROP_EVENT, { detail: refs }));

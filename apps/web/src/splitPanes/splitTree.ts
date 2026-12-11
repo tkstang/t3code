@@ -348,6 +348,22 @@ export function resizeBranch(
   }));
 }
 
+/** `root` with the shares the branch at `path` has in `from`, a tree of the same shape. */
+export function withBranchWeights(root: PaneNode, from: PaneNode, path: PanePath): PaneNode {
+  const source = nodeAt(from, path);
+  return updateAt(root, path, (node) =>
+    node.kind === "leaf" || source?.kind !== "branch"
+      ? node
+      : {
+          ...node,
+          children: node.children.map((child, i) => ({
+            ...child,
+            weight: source.children[i]?.weight ?? child.weight,
+          })),
+        },
+  );
+}
+
 /** Gives every child of the branch at `path` the same share. */
 export function equalizeBranch(root: PaneNode, path: PanePath): PaneNode {
   return updateAt(root, path, (node) =>
@@ -367,19 +383,18 @@ export interface PxRect extends PxSize {
 
 export type DropHit =
   | { readonly kind: "place"; readonly placement: Placement; readonly preview: FracRect }
-  /** The middle of a pane in a split: the thread takes that pane. */
-  | { readonly kind: "show" };
+  /** The thread takes this pane: in its middle, or near an edge where no new pane fits. */
+  | { readonly kind: "show"; readonly noRoom: boolean };
 
 /** How near an edge a drop must land to split there, as a share of the pane. */
 const EDGE_BAND = 1 / 3;
 /** Depth of each band along an edge that adds a full pane rather than halving this one. */
 export const BESIDE_BAND_PX = 32;
-/** Stands for the dragged thread while its drop is previewed; no real thread has this key. */
-const PREVIEW_REF = { environmentId: "split", threadId: "preview" } as unknown as ScopedThreadRef;
-
 /**
- * What a drop at `point` in one pane does. `pane` is the part of it that takes drops (its composer
- * takes its own), `grid` the size the tree is drawn at. Null when no new pane would fit there.
+ * What dropping `dragged` at `point` in one pane does. `pane` is the part of it that takes drops
+ * (its composer takes its own), `grid` the size the tree is drawn at. With nothing in `dragged`
+ * there is no room for another pane. Null when the drop would do nothing, as for a pane dropped on
+ * itself, so a slip while clicking its title cannot rearrange the grid.
  */
 export function resolveDrop(input: {
   readonly root: PaneNode;
@@ -387,14 +402,13 @@ export function resolveDrop(input: {
   readonly pane: PxRect;
   readonly grid: PxSize;
   readonly point: { readonly x: number; readonly y: number };
-  readonly canAdd: boolean;
+  readonly dragged: ReadonlyArray<ScopedThreadRef>;
 }): DropHit | null {
-  const { root, pane, point } = input;
+  const { root, pane, point, dragged } = input;
   const path = pathOf(root, input.ref);
-  if (path === null) return null;
+  const own = scopedThreadKey(input.ref);
+  if (path === null || (dragged.length === 1 && scopedThreadKey(dragged[0]!) === own)) return null;
   const inSplit = root.kind === "branch";
-  const center: DropHit | null = inSplit ? { kind: "show" } : null;
-  if (!input.canAdd) return center;
   const px: Record<Side, number> = {
     left: point.x - pane.left,
     right: pane.left + pane.width - point.x,
@@ -412,21 +426,31 @@ export function resolveDrop(input: {
     const band = Math.floor(Math.max(0, px[side]) / BESIDE_BAND_PX);
     const picked = places[Math.max(0, places.length - 1 - band)]!;
     for (const placement of [picked, ...places.filter((place) => place !== picked)]) {
-      const preview = previewPlacement(root, placement, input.grid);
+      const preview = previewPlacement(root, placement, dragged, input.grid);
       if (preview !== null) return { kind: "place", placement, preview };
     }
   }
-  return center;
+  return inSplit ? { kind: "show", noRoom: sides.length > 0 } : null;
 }
 
-/** The new pane's place once dropped, or null when it would leave a pane under its minimum. */
+/** The place `refs` take together once dropped, or null when a pane would go under its minimum. */
 export function previewPlacement(
   root: PaneNode,
   placement: Placement,
+  refs: ReadonlyArray<ScopedThreadRef>,
   grid: PxSize,
 ): FracRect | null {
-  const next = placeRefs(root, placement, [PREVIEW_REF]);
+  const next = placeRefs(root, placement, refs);
   if (next === null) return null;
   if (minExtent(next, "row") > grid.width || minExtent(next, "column") > grid.height) return null;
-  return treeGeometry(fitTree(next, grid)).panes.get(scopedThreadKey(PREVIEW_REF)) ?? null;
+  const { panes } = treeGeometry(fitTree(next, grid));
+  const rects = refs.flatMap((ref) => panes.get(scopedThreadKey(ref)) ?? []);
+  const x = Math.min(...rects.map((rect) => rect.x));
+  const y = Math.min(...rects.map((rect) => rect.y));
+  return {
+    x,
+    y,
+    w: Math.max(...rects.map((rect) => rect.x + rect.w)) - x,
+    h: Math.max(...rects.map((rect) => rect.y + rect.h)) - y,
+  };
 }
