@@ -9,7 +9,8 @@ export const SPLIT_COPY = {
   unsplit: "Unsplit",
   removeFromSplit: "Remove from split",
   resizePanes: "Resize panes",
-  dropToSplit: "Drop to open in split",
+  dropLeft: "Open on the left",
+  dropRight: "Open on the right",
   showHere: "Show here",
   hiddenByFilter: "Hidden by the current filter.",
   hostUnreachable: "This thread's host is not connected to this app.",
@@ -17,6 +18,7 @@ export const SPLIT_COPY = {
   loadFailed: "Could not load this thread.",
   runFromFocusedPane:
     "Commands run in the focused pane's terminal. Focus this pane, then run it again.",
+  splitFull: `A split shows at most ${MAX_SPLIT_PANES} panes.`,
   /** Says how many dropped threads were not added, and why. */
   droppedPartial: (dropped: number, added: number) =>
     `Added ${added} of ${dropped} threads. A split shows at most ${MAX_SPLIT_PANES} panes, and threads already in it are skipped.`,
