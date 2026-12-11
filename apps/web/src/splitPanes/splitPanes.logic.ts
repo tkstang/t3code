@@ -48,18 +48,41 @@ export function normalizeRatios(
   return clamped.map((value) => value / sum);
 }
 
-/** Moves the divider after pane `index` by `delta` (a fraction of the row width). */
+/** Narrowest a pane may be drawn, in CSS pixels. */
+export const MIN_PANE_WIDTH_PX = 320;
+
+/**
+ * The smallest share of a `widthPx` row one of `count` panes can be resized to and still be drawn
+ * at that share: the larger of the fraction floor and the pixel floor. `null` when the panes do not
+ * fit at their minimum width at all (the row scrolls), so no ratio the user drags would show.
+ */
+export function feasibleMinFraction(
+  widthPx: number,
+  count: number,
+  minWidthPx: number = MIN_PANE_WIDTH_PX,
+): number | null {
+  if (count <= 0 || !Number.isFinite(widthPx) || widthPx <= 0) return null;
+  if (count * minWidthPx > widthPx) return null;
+  return Math.min(1 / count, Math.max(MIN_PANE_FRACTION, minWidthPx / widthPx));
+}
+
+/**
+ * Moves the divider after pane `index` by `delta` (a fraction of the row width). Neither pane of
+ * the pair goes below `minFraction` (default: the fraction floor), so a pixel floor passed in from
+ * `feasibleMinFraction` keeps every ratio one the row can actually draw.
+ */
 export function resizeRatios(
   ratios: ReadonlyArray<number>,
   index: number,
   delta: number,
+  minFraction: number = MIN_PANE_FRACTION,
 ): ReadonlyArray<number> {
   const count = ratios.length;
   if (index < 0 || index >= count - 1 || !Number.isFinite(delta)) return ratios;
   const left = ratios[index]!;
   const right = ratios[index + 1]!;
   const pair = left + right;
-  const min = Math.min(MIN_PANE_FRACTION, pair / 2);
+  const min = Math.min(minFraction, pair / 2);
   const nextLeft = Math.min(pair - min, Math.max(min, left + delta));
   return ratios.map((value, i) =>
     i === index ? nextLeft : i === index + 1 ? pair - nextLeft : value,
@@ -177,6 +200,82 @@ export function setSplitRatios(
         : split,
     ),
   };
+}
+
+/** What authoritative lifecycle state says about one saved pane. */
+export type PaneLifecycleVerdict =
+  /** Archived or deleted: the pane leaves its split. */
+  | { readonly kind: "remove" }
+  /** Moved to another host: the pane shows the thread where it continues, in the same slot. */
+  | { readonly kind: "replace"; readonly to: ScopedThreadRef };
+
+/**
+ * Applies every verdict in one pass, so a moved thread's pane is swapped in place (never removed
+ * and re-added, which could dissolve a two-pane split in between) and several departures at once
+ * settle in one store write. A split left with fewer than two panes dissolves; a destination that
+ * already sits in a split stays where it is and its old pane closes.
+ */
+export function reconcileSplits(
+  state: SplitPanesState,
+  verdicts: ReadonlyMap<string, PaneLifecycleVerdict>,
+): SplitPanesState {
+  if (verdicts.size === 0) return state;
+  const placed = new Set<string>();
+  for (const split of state.splits) {
+    for (const pane of split.panes) {
+      if (!verdicts.has(scopedThreadKey(pane))) placed.add(scopedThreadKey(pane));
+    }
+  }
+  let changed = false;
+  const splits: SavedSplit[] = [];
+  for (const split of state.splits) {
+    const panes: ScopedThreadRef[] = [];
+    let splitChanged = false;
+    for (const pane of split.panes) {
+      const verdict = verdicts.get(scopedThreadKey(pane));
+      if (verdict === undefined) {
+        panes.push(pane);
+        continue;
+      }
+      splitChanged = true;
+      if (verdict.kind === "replace" && !placed.has(scopedThreadKey(verdict.to))) {
+        placed.add(scopedThreadKey(verdict.to));
+        panes.push(verdict.to);
+      }
+    }
+    if (!splitChanged) {
+      splits.push(split);
+      continue;
+    }
+    changed = true;
+    if (panes.length < 2) continue;
+    const ratios = panes.length === split.panes.length ? split.ratios : equalRatios(panes.length);
+    splits.push({ ...split, panes, ratios });
+  }
+  return changed ? { splits } : state;
+}
+
+/**
+ * Which pane takes the route when the routed pane at `ref` departs: the thread it moved to, else
+ * the pane to its right, else the one to its left, else none (the split dissolves, and upstream's
+ * own handling of a missing thread applies).
+ */
+export function routeSurvivor(
+  split: SavedSplit,
+  ref: ScopedThreadRef,
+  verdicts: ReadonlyMap<string, PaneLifecycleVerdict>,
+): ScopedThreadRef | null {
+  const own = verdicts.get(scopedThreadKey(ref));
+  if (own?.kind === "replace") return own.to;
+  const index = split.panes.findIndex((pane) => sameThread(pane, ref));
+  if (index === -1) return null;
+  const stays = (pane: ScopedThreadRef) => verdicts.get(scopedThreadKey(pane))?.kind !== "remove";
+  const right = split.panes.slice(index + 1).find(stays);
+  const left = split.panes.slice(0, index).toReversed().find(stays);
+  const survivor = right ?? left ?? null;
+  if (survivor === null) return null;
+  const verdict = verdicts.get(scopedThreadKey(survivor));
+  return verdict?.kind === "replace" ? verdict.to : survivor;
 }
 
 export function dissolveSplit(state: SplitPanesState, splitId: string): SplitPanesState {

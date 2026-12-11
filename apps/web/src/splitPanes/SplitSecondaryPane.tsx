@@ -9,16 +9,18 @@ import ChatView from "../components/ChatView";
 import { BackgroundThreadContext, HiddenThreadContext } from "../components/chat/backgroundThread";
 import { PoppedOutThreadState } from "../components/ThreadPopoutHost";
 import { Button } from "../components/ui/button";
+import { toastManager } from "../components/ui/toast";
 import { ComposerHandleContext } from "../composerHandleContext";
 import { useDiffPanelStore } from "../diffPanelStore";
 import type { SideChatParentPanel } from "../lib/sideChatPane";
 import { useRightPanelStore } from "../rightPanelStore";
 import { useQuietThreadShell } from "../state/entities";
 import { useEnvironmentShellStatus } from "../state/shell";
-import { environmentThreadShells, useEnvironmentThread } from "../state/threads";
+import { environmentThreadShells } from "../state/threads";
 import { useThreadPopout } from "../threadPopoutStore";
+import { isThreadRouteSnapshotAuthoritative } from "../threadRoutes";
 import { SPLIT_COPY } from "./copy";
-import { isThreadRouteSnapshotAuthoritative, resolveThreadRouteRenderState } from "../threadRoutes";
+import { usePaneLifecycle } from "./SplitLifecycle";
 
 /**
  * A split pane that is not the routed one. It draws the thread the way a pop-out window does: an
@@ -36,27 +38,21 @@ export function SplitSecondaryPane(props: {
   const key = scopedThreadKey(threadRef);
   const shell = useQuietThreadShell(threadRef);
   const shellStatus = useEnvironmentShellStatus(threadRef.environmentId);
-  const unlistedDetail = useEnvironmentThread(
-    shell === null ? threadRef.environmentId : null,
-    shell === null ? threadRef.threadId : null,
-  );
   const hidden = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom).has(
     threadKey(threadRef),
   );
-  // Archived or deleted threads leave the saved split. A thread hidden by a view filter only hides
-  // here: filters change often, and the saved split should survive them.
-  const gone =
-    resolveThreadRouteRenderState({
-      bootstrapComplete: isThreadRouteSnapshotAuthoritative(shellStatus),
-      serverThreadExists: shell !== null,
-      serverThreadDeleted: shell?.deletedAt != null,
-      unlistedThreadDetail: unlistedDetail,
-      draftThreadExists: false,
-    }) === "missing";
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops a deleted or archived thread from its saved split
-  useEffect(() => {
-    if (gone) onRemove();
-  }, [gone, onRemove]);
+  // Archived, deleted and moved threads are handled by the split's lifecycle reconciler, which
+  // updates the saved split in the same commit. A thread hidden by a view filter only hides here:
+  // filters change often, and the saved split should survive them.
+  const { renderState, verdict } = usePaneLifecycle(threadRef);
+  const hostUnavailable =
+    renderState === "unreachable"
+      ? SPLIT_COPY.hostUnreachable
+      : renderState === "failed"
+        ? SPLIT_COPY.loadFailed
+        : shell === null && !isThreadRouteSnapshotAuthoritative(shellStatus)
+          ? SPLIT_COPY.hostReconnecting
+          : null;
 
   // A diff, file, PR or preview opened from this pane lands in its thread's right panel, which only
   // the routed pane draws, so the pane takes the route.
@@ -76,11 +72,18 @@ export function SplitSecondaryPane(props: {
       useRightPanelStore.getState().open(threadRef, "diff");
       onFocus();
     },
-    // The terminal drawer belongs to the routed pane; run the command again there.
-    runShellCommand: () => onFocus(),
+    // The terminal drawer belongs to the routed pane, and the routed ChatView offers no way to hand
+    // it a command, so a code block run here does nothing but say so, and offers to focus the pane.
+    runShellCommand: () => {
+      toastManager.add({
+        type: "info",
+        title: SPLIT_COPY.runFromFocusedPane,
+        actionProps: { children: SPLIT_COPY.focusPane, onClick: onFocus },
+      });
+    },
   };
 
-  if (gone) return null;
+  if (verdict !== null) return null;
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-split-pane={key}>
       <div className="drag-region flex h-[var(--workspace-topbar-height)] shrink-0 items-center gap-1 border-b border-border pr-1 pl-3">
@@ -120,6 +123,10 @@ export function SplitSecondaryPane(props: {
       </div>
       {hidden ? (
         <p className="p-3 text-xs text-muted-foreground">{SPLIT_COPY.hiddenByFilter}</p>
+      ) : hostUnavailable !== null ? (
+        <p className="p-3 text-xs text-muted-foreground" data-split-pane-unavailable>
+          {hostUnavailable}
+        </p>
       ) : poppedOut ? (
         <PoppedOutThreadState threadRef={threadRef} />
       ) : (
