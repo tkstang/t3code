@@ -43,9 +43,9 @@ export function SplitSecondaryPane(props: {
   const hidden = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom).has(
     threadKey(threadRef),
   );
-  // Same test the pop-out window uses: archived, deleted or tag-hidden threads leave the split.
+  // Archived or deleted threads leave the saved split. A thread hidden by a view filter only hides
+  // here: filters change often, and the saved split should survive them.
   const gone =
-    hidden ||
     resolveThreadRouteRenderState({
       bootstrapComplete: isThreadRouteSnapshotAuthoritative(shellStatus),
       serverThreadExists: shell !== null,
@@ -53,7 +53,7 @@ export function SplitSecondaryPane(props: {
       unlistedThreadDetail: unlistedDetail,
       draftThreadExists: false,
     }) === "missing";
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops a deleted, archived or hidden thread from its saved split
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops a deleted or archived thread from its saved split
   useEffect(() => {
     if (gone) onRemove();
   }, [gone, onRemove]);
@@ -118,7 +118,9 @@ export function SplitSecondaryPane(props: {
           </Button>
         </div>
       </div>
-      {poppedOut ? (
+      {hidden ? (
+        <p className="p-3 text-xs text-muted-foreground">{SPLIT_COPY.hiddenByFilter}</p>
+      ) : poppedOut ? (
         <PoppedOutThreadState threadRef={threadRef} />
       ) : (
         // The attribute is how the shortcut layer knows the keyboard is meant for this chat.
