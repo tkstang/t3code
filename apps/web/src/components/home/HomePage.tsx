@@ -32,6 +32,7 @@ import {
   type FeedCoverage,
   formatAgo,
   type OpenPullRequestItem,
+  openPullRequestsSummary,
   type PullRequestAttention,
   shellFeedState,
   summarizeFeedCoverage,
@@ -216,6 +217,10 @@ export function HomePage() {
   const waiting = deriveWaitingForYou(threads, { now });
   const pullRequests = deriveOpenPullRequests(threads);
   const unsyncedPullRequests = countUnsyncedPullRequests(threads);
+  const pullRequestSummary = openPullRequestsSummary({
+    openCount: pullRequests.length,
+    unsyncedCount: unsyncedPullRequests,
+  });
   const runs = deriveRecentAutomationRuns(tasksByEnvironment, { limit: 12 });
 
   const projectTitle = (environmentId: EnvironmentId, projectId: string) =>
@@ -275,9 +280,13 @@ export function HomePage() {
             count={pullRequests.length}
             coverage={threadCoverage}
             notes={THREAD_COVERAGE_NOTES}
-            empty={gt`No open pull requests are linked to a thread.`}
+            empty={
+              pullRequestSummary.empty === "unconfirmed"
+                ? gt`No confirmed open pull requests. Linked pull requests not synced yet, state unknown: ${unsyncedPullRequests}`
+                : gt`No open pull requests are linked to a thread.`
+            }
             footer={
-              unsyncedPullRequests > 0
+              pullRequestSummary.footer
                 ? gt`Linked pull requests not synced yet, state unknown: ${unsyncedPullRequests}`
                 : null
             }
@@ -489,14 +498,18 @@ function PullRequestRow(props: {
       <Badge variant={PR_VARIANT[item.attention]} size="sm">
         {messages(PR_LABEL[item.attention])}
       </Badge>
-      <button
-        type="button"
+      {/* A real link, so middle and modified clicks reach the opener (auxclick) like a PR link. */}
+      <a
+        href={item.url}
+        target="_blank"
+        rel="noreferrer"
         className="min-w-0 flex-1 cursor-pointer truncate text-left hover:underline"
         onClick={props.onOpenPullRequest}
+        onAuxClick={props.onOpenPullRequest}
       >
         {item.isDraft ? `${gt({ context: "pull request filter" })`Draft`} · ` : ""}
         {item.title}
-      </button>
+      </a>
       <span className="shrink-0 text-xs text-muted-foreground">
         {item.repository.split("/").pop()}#{item.number}
       </span>
