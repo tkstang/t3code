@@ -4,6 +4,7 @@ import { Navigate, useNavigate } from "@tanstack/react-router";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 
 import { startPaletteThreadDrag } from "../components/CommandPalette.drag";
+import { useThreadContextDragActive } from "../components/chat/threadContextDrag";
 import { ThreadRouteView } from "../components/ThreadRouteView";
 import { sideChatShortcutOwner } from "../components/chat/useChatShortcuts";
 import { toastManager } from "../components/ui/toast";
@@ -25,7 +26,7 @@ import {
 import { SplitDivider } from "./SplitDivider";
 import { SplitDropOverlay } from "./SplitDropOverlay";
 import { SplitPaneControls } from "./SplitPaneControls";
-import { SplitSecondaryPane } from "./SplitSecondaryPane";
+import { type ComposerCaret, restoreComposerCaret, SplitSecondaryPane } from "./SplitSecondaryPane";
 import { SplitLifecycleReconciler, usePaneLifecycle } from "./SplitLifecycle";
 import { SPLIT_COPY } from "./copy";
 import {
@@ -64,13 +65,11 @@ export function SplitAwareThreadRouteView(props: {
     routeForward !== null && routeForward.fromKey === routeKey && routedSplit === null
       ? routeForward.to
       : null;
-  // Under Settings or Usage the URL is the modal's, so the route cannot move without closing it.
-  // The survivor shows underneath instead, and the forward runs once the thread's route returns.
-  const deferredForward = background && forwardTo !== null;
-  const shownRef = deferredForward ? forwardTo : routeRef;
-  const shownTarget: ThreadRouteTarget = deferredForward
-    ? { kind: "server", threadRef: forwardTo }
-    : target;
+  // The survivor shows at once, in the same workspace, so the other panes stay mounted. Under
+  // Settings or Usage the URL is the modal's, so the route follows once the thread's route returns.
+  const shownRef = forwardTo ?? routeRef;
+  const shownTarget: ThreadRouteTarget =
+    forwardTo === null ? target : { kind: "server", threadRef: forwardTo };
   const shownSplit = useSplitPanesStore((state) =>
     shownRef === null ? null : findSplitForThread(state, shownRef),
   );
@@ -78,6 +77,16 @@ export function SplitAwareThreadRouteView(props: {
   useEffect(() => {
     if (routeForward !== null && routeForward.fromKey !== routeKey) clearRouteForward();
   }, [clearRouteForward, routeForward, routeKey]);
+
+  const expandedKey = useSplitPanesStore((state) => state.expandedKey);
+  const setExpanded = useSplitPanesStore((state) => state.setExpanded);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ends the expansion once the route is on another pane of the split, so a return to the first does not expand it again
+  useEffect(() => {
+    if (expandedKey === null || routedSplit === null || expandedKey === routeKey) return;
+    if (panesOf(routedSplit).some((pane) => scopedThreadKey(pane) === expandedKey)) {
+      setExpanded(null);
+    }
+  }, [expandedKey, routeKey, routedSplit, setExpanded]);
 
   useOptionClickToSplit(wide && !background ? shownRef : null);
 
@@ -92,15 +101,14 @@ export function SplitAwareThreadRouteView(props: {
           params={buildThreadRouteParams(forwardTo)}
           replace
         />
-      ) : (
-        <SplitWorkspace
-          split={wide ? shownSplit : null}
-          routeRef={shownRef}
-          target={shownTarget}
-          background={background}
-          droppable={wide && !background}
-        />
-      )}
+      ) : null}
+      <SplitWorkspace
+        split={wide ? shownSplit : null}
+        routeRef={shownRef}
+        target={shownTarget}
+        background={background}
+        droppable={wide && !background}
+      />
     </>
   );
 }
@@ -177,14 +185,11 @@ function SplitWorkspace(props: {
   const expandedKey = useSplitPanesStore((state) => state.expandedKey);
   const setExpanded = useSplitPanesStore((state) => state.setExpanded);
   const dissolve = useSplitPanesStore((state) => state.dissolve);
-  const expanded = split !== null && expandedKey === routeKey;
+  // A drag brings the grid back while it lasts, so a thread is dropped on the layout it changes.
+  const dragging = useThreadContextDragActive() && droppable;
+  const expanded = split !== null && expandedKey === routeKey && !dragging;
   // The split that is drawn: an expanded pane looks as it does alone, plus the way back.
   const grid = expanded ? null : split;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ends the expansion once the route shows the grid from another of its panes, so a click back does not expand again
-  useEffect(() => {
-    if (grid === null || expandedKey === null) return;
-    if (panesOf(grid).some((pane) => scopedThreadKey(pane) === expandedKey)) setExpanded(null);
-  }, [expandedKey, grid, setExpanded]);
   const navigate = useNavigate();
   const removeThread = useSplitPanesStore((state) => state.removeThread);
   const reconcile = useSplitPanesStore((state) => state.reconcile);
@@ -192,6 +197,15 @@ function SplitWorkspace(props: {
   const focusPane = useStableCallback((ref: ScopedThreadRef) =>
     navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) }),
   );
+  // Only once the pane has the route: another navigation may have overtaken the one it asked for.
+  const expandRouted = useStableCallback((ref: ScopedThreadRef) => {
+    if (split !== null && routeKey === scopedThreadKey(ref)) setExpanded(ref);
+  });
+  const routedPaneRef = useRef<HTMLDivElement>(null);
+  const restoreCaret = useStableCallback((ref: ScopedThreadRef, caret: ComposerCaret) => {
+    if (routeKey !== scopedThreadKey(ref) || routedPaneRef.current === null) return;
+    restoreComposerCaret(routedPaneRef.current, caret);
+  });
   useRouteOwnedShortcuts(focusPane, grid === null || background);
   const [areaRef, area] = useAreaSize(grid !== null);
   // A divider drag draws from this draft and writes the store once, on release.
@@ -249,6 +263,7 @@ function SplitWorkspace(props: {
         >
           <div
             key="route"
+            ref={routedPaneRef}
             data-split-pane-focused={grid === null ? undefined : true}
             {...paneProps(
               routeKey,
@@ -301,11 +316,11 @@ function SplitWorkspace(props: {
                     <SplitSecondaryPane
                       threadRef={paneRef}
                       background={background}
-                      onFocus={(at) =>
-                        void focusPane(paneRef).then(() => at && placeComposerCaret(at))
+                      onFocus={(caret) =>
+                        void focusPane(paneRef).then(() => caret && restoreCaret(paneRef, caret))
                       }
                       onRemove={() => removeThread(paneRef)}
-                      onExpand={() => void focusPane(paneRef).then(() => setExpanded(paneRef))}
+                      onExpand={() => void focusPane(paneRef).then(() => expandRouted(paneRef))}
                     />
                   </div>
                 );
@@ -324,31 +339,12 @@ function SplitWorkspace(props: {
                 />
               ))}
           {droppable && routeRef !== null ? (
-            <SplitDropOverlay
-              root={grid?.root ?? leaf(routeRef)}
-              expandedIn={expanded ? split.root : null}
-              routeRef={routeRef}
-            />
+            <SplitDropOverlay root={grid?.root ?? leaf(routeRef)} routeRef={routeRef} />
           ) : null}
         </div>
       </div>
     </div>
   );
-}
-
-/**
- * A click in a pane's composer focuses the pane, whose chat the routed view then draws in the same
- * place, with the caret at the end. This puts it where the click was, a frame later, once upstream
- * has focused the composer. A click elsewhere leaves the caret at the end.
- */
-function placeComposerCaret(at: { readonly x: number; readonly y: number }) {
-  window.requestAnimationFrame(() => {
-    const editor = document.activeElement;
-    if (!editor?.matches('[data-testid="composer-editor"]')) return;
-    const caret = document.caretRangeFromPoint(at.x, at.y);
-    if (caret === null || !editor.contains(caret.startContainer)) return;
-    window.getSelection()?.collapse(caret.startContainer, caret.startOffset);
-  });
 }
 
 /**

@@ -27,11 +27,11 @@ import { SplitPaneControls } from "./SplitPaneControls";
 const COMPOSER_EDITOR = '[data-testid="composer-editor"]';
 /** Controls that act on a click themselves, some of them in a popup that a focus change would close. */
 const CONTROLS =
-  'a, button, input, textarea, select, summary, label, audio, video, iframe, [contenteditable="true"], [role="button"], [role="link"], [role="menuitem"], [role="tab"], [role="checkbox"], [role="switch"]';
+  'a, button, input, textarea, select, summary, label, audio, video, iframe, [contenteditable], [role="button"], [role="link"], [role="menuitem"], [role="tab"], [role="checkbox"], [role="switch"]';
 
 /**
  * Whether a click in the pane should focus it: anywhere but on a control, or after selecting text,
- * which the change of focus would drop. The composer is the one control that counts.
+ * which the change of focus would drop. The composer counts, but not the chips and buttons in it.
  */
 function clickFocusesPane(event: ReactMouseEvent<HTMLElement>): boolean {
   const target = event.target instanceof Element ? event.target : null;
@@ -40,7 +40,45 @@ function clickFocusesPane(event: ReactMouseEvent<HTMLElement>): boolean {
     return false;
   }
   if (window.getSelection()?.isCollapsed === false) return false;
-  return target.closest(COMPOSER_EDITOR) !== null || target.closest(CONTROLS) === null;
+  const control = target.closest(CONTROLS);
+  return control === null || control.matches(COMPOSER_EDITOR);
+}
+
+/** Where a caret is in a composer: the child index at each level down to its node, and the offset. */
+export interface ComposerCaret {
+  readonly path: ReadonlyArray<number>;
+  readonly offset: number;
+}
+
+/** The caret that a click has just put in the pane's composer, if that is where it landed. */
+function composerCaretOf(target: EventTarget): ComposerCaret | undefined {
+  const editor = target instanceof Element ? target.closest(COMPOSER_EDITOR) : null;
+  const selection = window.getSelection();
+  let node = selection?.anchorNode ?? null;
+  if (editor === null || selection === null || !editor.contains(node)) return undefined;
+  const path: number[] = [];
+  while (node !== null && node !== editor) {
+    path.unshift([...(node.parentNode?.childNodes ?? [])].indexOf(node as ChildNode));
+    node = node.parentNode;
+  }
+  return { path, offset: selection.anchorOffset };
+}
+
+/**
+ * Puts the caret back in the composer of `pane`, the same thread's routed chat, and focuses it:
+ * upstream may have focused the thread's terminal instead. Runs a frame later, after upstream.
+ */
+export function restoreComposerCaret(pane: HTMLElement, caret: ComposerCaret) {
+  window.requestAnimationFrame(() => {
+    const editor = pane.querySelector<HTMLElement>(COMPOSER_EDITOR);
+    if (editor === null) return;
+    editor.focus({ preventScroll: true });
+    let node: Node | undefined = editor;
+    for (const index of caret.path) node = node?.childNodes[index];
+    if (node === undefined) return;
+    const end = node instanceof Text ? node.length : node.childNodes.length;
+    window.getSelection()?.collapse(node, Math.min(caret.offset, end));
+  });
 }
 
 /**
@@ -51,8 +89,8 @@ function clickFocusesPane(event: ReactMouseEvent<HTMLElement>): boolean {
 export function SplitSecondaryPane(props: {
   readonly threadRef: ScopedThreadRef;
   readonly background: boolean;
-  /** `at` is where the click that asks for it landed. */
-  readonly onFocus: (at?: { readonly x: number; readonly y: number }) => void;
+  /** `caret` is where the click that asks for it landed in the composer, if it did. */
+  readonly onFocus: (caret?: ComposerCaret) => void;
   readonly onRemove: () => void;
   readonly onExpand: () => void;
 }) {
@@ -111,7 +149,7 @@ export function SplitSecondaryPane(props: {
       className="flex min-h-0 flex-1 flex-col"
       data-split-pane={key}
       onClick={(event) => {
-        if (clickFocusesPane(event)) onFocus({ x: event.clientX, y: event.clientY });
+        if (clickFocusesPane(event)) onFocus(composerCaretOf(event.target));
       }}
     >
       <div
