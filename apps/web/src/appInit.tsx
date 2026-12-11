@@ -58,6 +58,7 @@ import {
 } from "./lib/windowControlsOverlay";
 import { startProviderAuthDelivery } from "./providerAuthDelivery";
 import { getRouter, type AppRouter } from "./router";
+import { captureHomeStartupLocation } from "./components/home/homePreferences";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { environmentProjects } from "./state/projects";
 import { primaryRelayTracingAllowedAtom, primaryServerConfigAtom } from "./state/server";
@@ -268,6 +269,8 @@ export function startAppServices(): AppRouter {
 
   // Electron loads the app from a file-backed shell, so hash history avoids path resolution issues.
   const router = getRouter(isElectron ? createHashHistory() : createBrowserHistory());
+  // Custom build: the Home page's "Open on start" needs the location this document loaded at.
+  captureHomeStartupLocation(router.state.location.pathname);
 
   if (isElectron) {
     syncDocumentElectronPlatformClasses(navigator.platform);
