@@ -364,7 +364,8 @@ export function partitionThreadList<T extends PartitionableThread>(
   const pinnedThreads = withoutAway(pinnedPlaces);
   const activeThreads = withoutAway(activePlaces);
   const workingThreads = adjacentGroupMembers(sortWorkingThreadsBySend(working));
-  const needsInputThreads = adjacentGroupMembers(sortWorkingThreadsBySend(needsInput));
+  // Flat, newest send first: a waiting thread is answered on its own, so its group adds nothing.
+  const needsInputThreads = sortWorkingThreadsBySend(needsInput);
   const snoozedThreads = adjacentGroupMembers(sortSnoozedThreads(snoozed));
   // Settled stays in settled order: the shelf pages by thread, then gathers each page's groups.
   const settledThreads = (input.sortSettled ?? sortSettledThreads)(settled);
