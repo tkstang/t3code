@@ -1,0 +1,151 @@
+import { useAtomValue } from "@effect/atom-react";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+import type { ScopedThreadRef } from "@t3tools/contracts";
+import { Columns2Icon, Maximize2Icon, XIcon } from "lucide-react";
+import { useEffect, useState } from "react";
+
+import ChatView from "../components/ChatView";
+import { BackgroundThreadContext, HiddenThreadContext } from "../components/chat/backgroundThread";
+import { PoppedOutThreadState } from "../components/ThreadPopoutHost";
+import { Button } from "../components/ui/button";
+import { toastManager } from "../components/ui/toast";
+import { ComposerHandleContext } from "../composerHandleContext";
+import { useDiffPanelStore } from "../diffPanelStore";
+import type { SideChatParentPanel } from "../lib/sideChatPane";
+import { useRightPanelStore } from "../rightPanelStore";
+import { useQuietThreadShell } from "../state/entities";
+import { useEnvironmentShellStatus } from "../state/shell";
+import { environmentThreadShells } from "../state/threads";
+import { useThreadPopout } from "../threadPopoutStore";
+import { isThreadRouteSnapshotAuthoritative } from "../threadRoutes";
+import { SPLIT_COPY } from "./copy";
+import { usePaneLifecycle } from "./SplitLifecycle";
+
+/**
+ * A split pane that is not the routed one. It draws the thread the way a pop-out window does: an
+ * embedded ChatView that owns its composer and keyboard while focused, with no right panel or
+ * terminal of its own. Anything that needs those makes this pane the routed one (`onFocus`).
+ */
+export function SplitSecondaryPane(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly background: boolean;
+  readonly onFocus: () => void;
+  readonly onRemove: () => void;
+  readonly onUnsplit: () => void;
+}) {
+  const { threadRef, background, onFocus, onRemove, onUnsplit } = props;
+  const key = scopedThreadKey(threadRef);
+  const shell = useQuietThreadShell(threadRef);
+  const shellStatus = useEnvironmentShellStatus(threadRef.environmentId);
+  const hidden = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom).has(
+    threadKey(threadRef),
+  );
+  // Archived, deleted and moved threads are handled by the split's lifecycle reconciler, which
+  // updates the saved split in the same commit. A thread hidden by a view filter only hides here:
+  // filters change often, and the saved split should survive them.
+  const { renderState, verdict } = usePaneLifecycle(threadRef);
+  const hostUnavailable =
+    renderState === "unreachable"
+      ? SPLIT_COPY.hostUnreachable
+      : renderState === "failed"
+        ? SPLIT_COPY.loadFailed
+        : shell === null && !isThreadRouteSnapshotAuthoritative(shellStatus)
+          ? SPLIT_COPY.hostReconnecting
+          : null;
+
+  // A diff, file, PR or preview opened from this pane lands in its thread's right panel, which only
+  // the routed pane draws, so the pane takes the route.
+  const panelOpen = useRightPanelStore((state) => state.byThreadKey[key]?.isOpen === true);
+  const panelActions = useRightPanelStore((state) => state.userActionRevisionByThreadKey[key] ?? 0);
+  const [panelActionsAtMount] = useState(panelActions);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- routes to this pane when it opens something in its right panel
+  useEffect(() => {
+    if (panelOpen && panelActions !== panelActionsAtMount) onFocus();
+  }, [onFocus, panelActions, panelActionsAtMount, panelOpen]);
+
+  const poppedOut = useThreadPopout(threadRef) !== undefined;
+  const panel: SideChatParentPanel = {
+    hostRef: threadRef,
+    openToolDiff: (target) => {
+      useDiffPanelStore.getState().selectToolCall(threadRef, target);
+      useRightPanelStore.getState().open(threadRef, "diff");
+      onFocus();
+    },
+    // The terminal drawer belongs to the routed pane, and the routed ChatView offers no way to hand
+    // it a command, so a code block run here does nothing but say so, and offers to focus the pane.
+    runShellCommand: () => {
+      toastManager.add({
+        type: "info",
+        title: SPLIT_COPY.runFromFocusedPane,
+        actionProps: { children: SPLIT_COPY.focusPane, onClick: onFocus },
+      });
+    },
+  };
+
+  if (verdict !== null) return null;
+  return (
+    <div className="flex min-h-0 flex-1 flex-col" data-split-pane={key}>
+      <div className="drag-region flex h-[var(--workspace-topbar-height)] shrink-0 items-center gap-1 border-b border-border pr-1 pl-3">
+        <button
+          type="button"
+          className="min-w-0 flex-1 truncate text-left text-sm font-medium text-muted-foreground hover:text-foreground [-webkit-app-region:no-drag]"
+          onClick={onFocus}
+        >
+          {shell?.title ?? SPLIT_COPY.thread}
+        </button>
+        <div className="flex shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag]">
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            aria-label={SPLIT_COPY.focusPane}
+            onClick={onFocus}
+          >
+            <Maximize2Icon />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            aria-label={SPLIT_COPY.unsplit}
+            onClick={onUnsplit}
+          >
+            <Columns2Icon />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            aria-label={SPLIT_COPY.removeFromSplit}
+            onClick={onRemove}
+          >
+            <XIcon />
+          </Button>
+        </div>
+      </div>
+      {hidden ? (
+        <p className="p-3 text-xs text-muted-foreground">{SPLIT_COPY.hiddenByFilter}</p>
+      ) : hostUnavailable !== null ? (
+        <p className="p-3 text-xs text-muted-foreground" data-split-pane-unavailable>
+          {hostUnavailable}
+        </p>
+      ) : poppedOut ? (
+        <PoppedOutThreadState threadRef={threadRef} />
+      ) : (
+        // The attribute is how the shortcut layer knows the keyboard is meant for this chat.
+        <div data-side-chat-pane={threadRef.threadId} className="flex min-h-0 flex-1 flex-col">
+          <BackgroundThreadContext value>
+            <HiddenThreadContext value={background}>
+              <ComposerHandleContext value={null}>
+                <ChatView
+                  environmentId={threadRef.environmentId}
+                  threadId={threadRef.threadId}
+                  routeKind="server"
+                  embedded={panel}
+                />
+              </ComposerHandleContext>
+            </HiddenThreadContext>
+          </BackgroundThreadContext>
+        </div>
+      )}
+    </div>
+  );
+}

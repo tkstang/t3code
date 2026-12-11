@@ -1,0 +1,106 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import type { ScopedThreadRef } from "@t3tools/contracts";
+import { create } from "zustand";
+import { createJSONStorage, persist } from "zustand/middleware";
+
+import { resolveStorage } from "../lib/storage";
+import { randomUUID } from "../lib/utils";
+import {
+  addPaneBeside,
+  dissolveSplit,
+  EMPTY_SPLIT_PANES_STATE,
+  findSplitForThread,
+  reconcileSplits,
+  routeSurvivor,
+  type PaneLifecycleVerdict,
+  removeThreadFromSplits,
+  replacePane,
+  sanitizeSplitPanesState,
+  setSplitRatios,
+  splitKeepsRoute,
+  type AddPaneResult,
+  type SplitPanesState,
+} from "./splitPanes.logic";
+
+/** Where the route goes after its pane left the split: the thread it was showing, and the survivor. */
+export interface RouteForward {
+  readonly fromKey: string;
+  readonly to: ScopedThreadRef;
+}
+
+interface SplitPanesStore extends SplitPanesState {
+  /** Not persisted: set when the routed pane departs, so the route follows its survivor. */
+  readonly routeForward: RouteForward | null;
+  /**
+   * Applies one pane's lifecycle verdict. When that pane is the routed one, also records where the
+   * route goes next, in the same write, so no render sees the route outside the split.
+   */
+  reconcile: (ref: ScopedThreadRef, verdict: PaneLifecycleVerdict, routed: boolean) => void;
+  clearRouteForward: () => void;
+  addPaneBeside: (
+    anchor: ScopedThreadRef,
+    dropped: ScopedThreadRef,
+    position?: number,
+  ) => AddPaneResult["kind"];
+  replacePane: (target: ScopedThreadRef, dropped: ScopedThreadRef) => void;
+  removeThread: (ref: ScopedThreadRef) => void;
+  setRatios: (splitId: string, ratios: ReadonlyArray<number>) => void;
+  dissolve: (splitId: string) => void;
+}
+
+/** Saved splits, per browser profile. Client-only: nothing here reaches the server. */
+export const useSplitPanesStore = create<SplitPanesStore>()(
+  persist(
+    (set, get) => ({
+      ...EMPTY_SPLIT_PANES_STATE,
+      routeForward: null,
+      reconcile: (ref, verdict, routed) => {
+        const state = get();
+        const key = scopedThreadKey(ref);
+        const verdicts = new Map([[key, verdict]]);
+        const split = routed ? findSplitForThread(state, ref) : null;
+        const survivor = split === null ? null : routeSurvivor(split, ref, verdicts);
+        const next = reconcileSplits(state, verdicts);
+        if (next === state && survivor === null) return;
+        set({
+          splits: next.splits,
+          ...(survivor === null ? {} : { routeForward: { fromKey: key, to: survivor } }),
+        });
+      },
+      clearRouteForward: () => {
+        if (get().routeForward !== null) set({ routeForward: null });
+      },
+      addPaneBeside: (anchor, dropped, position) => {
+        const result = addPaneBeside(get(), anchor, dropped, randomUUID, position);
+        if (result.kind === "added") set({ splits: result.state.splits });
+        return result.kind;
+      },
+      replacePane: (target, dropped) => set({ splits: replacePane(get(), target, dropped).splits }),
+      removeThread: (ref) => set({ splits: removeThreadFromSplits(get(), ref).splits }),
+      setRatios: (splitId, ratios) =>
+        set({ splits: setSplitRatios(get(), splitId, ratios).splits }),
+      dissolve: (splitId) => set({ splits: dissolveSplit(get(), splitId).splits }),
+    }),
+    {
+      name: "t3code-fork:split-panes:v1",
+      storage: createJSONStorage(() =>
+        resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined),
+      ),
+      version: 1,
+      partialize: (state) => ({ splits: state.splits }),
+      merge: (persisted, current) => ({ ...current, ...sanitizeSplitPanesState(persisted) }),
+    },
+  ),
+);
+
+/**
+ * For upstream's archive and delete: whether a saved split takes the route when `ref`, the routed
+ * thread, leaves (with `alsoLeaving`). When it does, the split forwards the route to a pane that
+ * stays, and the thread action must not also open a draft or the sidebar's fallback thread.
+ */
+export function splitTakesRouteOnRemoval(
+  ref: ScopedThreadRef,
+  alsoLeaving: Iterable<ScopedThreadRef> = [],
+): boolean {
+  return splitKeepsRoute(useSplitPanesStore.getState(), ref, alsoLeaving);
+}
