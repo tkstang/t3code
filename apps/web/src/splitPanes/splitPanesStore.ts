@@ -1,3 +1,4 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
@@ -8,6 +9,10 @@ import {
   addPaneBeside,
   dissolveSplit,
   EMPTY_SPLIT_PANES_STATE,
+  findSplitForThread,
+  reconcileSplits,
+  routeSurvivor,
+  type PaneLifecycleVerdict,
   removeThreadFromSplits,
   replacePane,
   sanitizeSplitPanesState,
@@ -16,7 +21,21 @@ import {
   type SplitPanesState,
 } from "./splitPanes.logic";
 
+/** Where the route goes after its pane left the split: the thread it was showing, and the survivor. */
+export interface RouteForward {
+  readonly fromKey: string;
+  readonly to: ScopedThreadRef;
+}
+
 interface SplitPanesStore extends SplitPanesState {
+  /** Not persisted: set when the routed pane departs, so the route follows its survivor. */
+  readonly routeForward: RouteForward | null;
+  /**
+   * Applies one pane's lifecycle verdict. When that pane is the routed one, also records where the
+   * route goes next, in the same write, so no render sees the route outside the split.
+   */
+  reconcile: (ref: ScopedThreadRef, verdict: PaneLifecycleVerdict, routed: boolean) => void;
+  clearRouteForward: () => void;
   addPaneBeside: (
     anchor: ScopedThreadRef,
     dropped: ScopedThreadRef,
@@ -33,6 +52,23 @@ export const useSplitPanesStore = create<SplitPanesStore>()(
   persist(
     (set, get) => ({
       ...EMPTY_SPLIT_PANES_STATE,
+      routeForward: null,
+      reconcile: (ref, verdict, routed) => {
+        const state = get();
+        const key = scopedThreadKey(ref);
+        const verdicts = new Map([[key, verdict]]);
+        const split = routed ? findSplitForThread(state, ref) : null;
+        const survivor = split === null ? null : routeSurvivor(split, ref, verdicts);
+        const next = reconcileSplits(state, verdicts);
+        if (next === state && survivor === null) return;
+        set({
+          splits: next.splits,
+          ...(survivor === null ? {} : { routeForward: { fromKey: key, to: survivor } }),
+        });
+      },
+      clearRouteForward: () => {
+        if (get().routeForward !== null) set({ routeForward: null });
+      },
       addPaneBeside: (anchor, dropped, position) => {
         const result = addPaneBeside(get(), anchor, dropped, randomUUID, position);
         if (result.kind === "added") set({ splits: result.state.splits });
