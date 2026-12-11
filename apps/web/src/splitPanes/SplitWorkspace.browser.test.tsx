@@ -10,12 +10,13 @@ import { cdp, page, userEvent } from "vite-plus/test/browser";
 import { AppRoot } from "~/AppRoot";
 // The route loads ChatView lazily; importing it here keeps its first transform out of the timeout.
 import "~/components/ChatView";
-import { readComposerDraftPrompt } from "~/composerDraftStore";
+import { readComposerDraftPrompt, useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { isMacPlatform } from "~/lib/utils";
 import { PROMPT_STASH_STORAGE_KEY, usePromptStashStore } from "~/promptStashStore";
 import { removeLocalStorageItem } from "~/hooks/useLocalStorage";
 import { useRightPanelStore } from "~/rightPanelStore";
+import { useTerminalUiStateStore } from "~/terminalUiStateStore";
 import { dispatchCommandPalette } from "~/commandPaletteStore";
 import { getRouter } from "~/router";
 import {
@@ -27,7 +28,8 @@ import {
 } from "../../test/fakeEnvironment";
 import { render } from "../../test/render";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import { MessageId, type ScopedThreadRef } from "@t3tools/contracts";
+import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import { panesOf } from "./splitPanes.logic";
 import { useSplitPanesStore } from "./splitPanesStore";
 import { leaf, type PaneNode } from "./splitTree";
@@ -286,13 +288,18 @@ interface Point {
   readonly x: number;
   readonly y: number;
 }
-const mouse = (type: "mouseMoved" | "mousePressed" | "mouseReleased", at: Point, held: boolean) =>
+const mouse = (
+  type: "mouseMoved" | "mousePressed" | "mouseReleased",
+  at: Point,
+  held: boolean,
+  clickCount = 1,
+) =>
   cdp().send("Input.dispatchMouseEvent", {
     type,
     ...at,
     ...(held || type === "mouseReleased" ? { button: "left" } : {}),
     ...(held ? { buttons: 1 } : {}),
-    ...(type === "mouseMoved" ? {} : { clickCount: 1 }),
+    ...(type === "mouseMoved" ? {} : { clickCount }),
   });
 const move = (at: Point, held: boolean) => mouse("mouseMoved", at, held);
 const press = async (at: Point) => {
@@ -507,6 +514,9 @@ it("a click in another pane's composer puts the caret there, and typing goes on 
   await typeInto(b.id, "start end");
   await vi.waitFor(() => expect(readComposerDraftPrompt(refB)).toContain("start end"));
 
+  // Upstream focuses an open terminal when its thread takes the route; the click comes first.
+  useTerminalUiStateStore.getState().setTerminalOpen(refB, true);
+
   const text = document.createTreeWalker(editorIn(b.id)!, NodeFilter.SHOW_TEXT).nextNode() as Text;
   const range = document.createRange();
   range.setStart(text, 5);
@@ -521,6 +531,51 @@ it("a click in another pane's composer puts the caret there, and typing goes on 
   });
   await cdp().send("Input.insertText", { text: "ed" });
   await vi.waitFor(() => expect(readComposerDraftPrompt(refB)).toContain("started end"));
+});
+
+it("a button on a chip in another pane's composer keeps its click, and its popover stays open", async () => {
+  const a = threadWithHistory("thread-chip-a", 1);
+  const b = threadWithHistory("thread-chip-b", 1);
+  const refs = [a, b].map((thread) => scopeThreadRef(ENVIRONMENT_ID, thread.id));
+  using _style = useAppCss();
+  useComposerDraftStore.getState().setPrompt(
+    refs[1]!,
+    `See ${serializeAssistantCitation({
+      version: 1,
+      environmentId: ENVIRONMENT_ID,
+      threadId: b.id,
+      messageId: MessageId.make("message-1"),
+      start: 0,
+      end: 6,
+      text: "Answer",
+      prefix: "",
+      suffix: "",
+    })} `,
+  );
+  await using app = await openSplit([a, b], rowOf(refs), refs[0]!);
+  const button = () =>
+    slotOf(refs[1]!).querySelector<HTMLElement>("[data-citation-comment-trigger]");
+  await vi.waitFor(() => expect(button()).not.toBeNull());
+  await click(centerOf(button()!));
+  await vi.waitFor(() => expect(button()!.getAttribute("aria-expanded")).toBe("true"));
+  expect(routedId(app)).toBe(a.id);
+});
+
+it("double-clicking a word in another pane focuses the pane and selects the word", async () => {
+  const a = threadWithHistory("thread-word-a", 1);
+  const b = threadWithHistory("thread-word-b", 1);
+  const refs = [a, b].map((thread) => scopeThreadRef(ENVIRONMENT_ID, thread.id));
+  using _style = useAppCss();
+  await using app = await openSplit([a, b], rowOf(refs), refs[0]!);
+  const answer = page.getByText(`Answer 0 for ${b.id}.`);
+  await expect.element(answer).toBeVisible();
+  const box = answer.element().getBoundingClientRect();
+  const at = { x: box.left + 12, y: box.top + box.height / 2 };
+  await click(at);
+  await mouse("mousePressed", at, true, 2);
+  await mouse("mouseReleased", at, false, 2);
+  await vi.waitFor(() => expect(routedId(app)).toBe(b.id));
+  expect(window.getSelection()?.toString()).toBe("Answer");
 });
 
 it("a pane expands over the grid and goes back to it, or closes the other panes", async () => {
@@ -562,10 +617,12 @@ it("a pane expands over the grid and goes back to it, or closes the other panes"
   await vi.waitFor(() => expect(routedId(app)).toBe(refB.threadId));
   showsGrid();
 
-  // Closing the focused pane goes on to another one.
+  // Closing the focused pane goes on to another one, and leaves the rest as they are.
+  const editorA = editorIn(refA.threadId);
   await userEvent.click(paneButton(slotOf(refB), "Close pane")!);
   await vi.waitFor(() => expect(layout()).toBe("a | c"));
   await vi.waitFor(() => expect(routedId(app)).toBe(refC.threadId));
+  expect(editorA!.isConnected).toBe(true);
 
   await userEvent.click(paneButton(slotOf(refC), "Expand pane")!);
   await vi.waitFor(alone);
@@ -582,10 +639,19 @@ it("a thread dropped on an expanded pane lands beside it in the grid", async () 
   const [refA, refB, refC] = [refs[0]!, refs[1]!, refs[2]!];
   using _style = useAppCss();
   await using _app = await openSplit(threads, rowOf([refA, refB]), refB);
+  const inGrid = paneBox(refB);
+  const composerInGrid = centerOf(composerOf(refB));
   await userEvent.click(paneButton(slotOf(refB), "Expand pane")!);
-  await vi.waitFor(() => expect(document.querySelector("[data-split-grid]")).toBeNull());
-  const main = document.querySelector('[data-slot="sidebar-inset"]')!.getBoundingClientRect();
-  await dragRow(refC, () => ({ x: main.left + main.width / 2, y: 120 }), "Split up");
+  const alone = () => expect(document.querySelector("[data-split-grid]")).toBeNull();
+  await vi.waitFor(alone);
+
+  // The grid is back for the drag: attached as context, the thread leaves the pane expanded.
+  await dragRow(refC, () => composerInGrid, "context");
+  await vi.waitFor(alone);
+  expect(layout()).toBe("a | b");
+
+  const overB = () => ({ x: inGrid.left + inGrid.width / 2, y: 120 });
+  await dragRow(refC, overB, "Split up");
   await vi.waitFor(() => expect(layout()).toBe("a | (c / b)"));
   expect(document.querySelector("[data-split-grid]")).not.toBeNull();
 });
