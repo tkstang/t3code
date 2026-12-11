@@ -292,7 +292,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
         <>
           <SidebarUtilityItem
             icon={<HouseIcon />}
-            label={gt({ context: "sidebar link to the home screen" })`Home`}
+            label={gt({ context: "the home screen" })`Home`}
             onClick={() => {
               closeMobileSidebar();
               void navigate({ to: "/home" });

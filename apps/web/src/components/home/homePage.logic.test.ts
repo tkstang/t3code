@@ -5,14 +5,20 @@ import type {
   ThreadId,
   ThreadPullRequestLink,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  automationRunBadge,
+  countUnsyncedPullRequests,
   deriveOpenPullRequests,
   deriveRecentAutomationRuns,
   deriveWaitingForYou,
   formatAgo,
   pullRequestAttention,
+  shellFeedState,
+  summarizeFeedCoverage,
+  taskFeedState,
   type HomeThread,
 } from "./homePage.logic";
 
@@ -166,6 +172,61 @@ describe("deriveWaitingForYou", () => {
     expect(items.map((item) => item.threadId)).toEqual(["asked-after-snooze"]);
   });
 
+  it("keeps a runtime failure that has no failed run record, like the sidebar row", () => {
+    const items = deriveWaitingForYou(
+      [
+        thread("runtime-failed", {
+          // The session failed after a run that completed and was already read.
+          runtime: { status: "failed", activeRunId: null, updatedAt: NOW },
+          latestRun: completedRun("2026-12-10T10:00:00.000Z"),
+          lastVisitedAt: "2026-12-10T10:30:00.000Z",
+          updatedAt: "2026-12-10T11:00:00.000Z",
+        }),
+        thread("failed-run-read", {
+          runtime: { status: "failed", activeRunId: null, updatedAt: NOW },
+          latestRun: completedRun("2026-12-10T10:00:00.000Z", "failed"),
+          lastVisitedAt: "2026-12-10T10:30:00.000Z",
+        }),
+      ],
+      { now: NOW },
+    );
+    expect(items.map((item) => [item.threadId, item.reason, item.since])).toEqual([
+      ["runtime-failed", "failed", "2026-12-10T11:00:00.000Z"],
+    ]);
+  });
+
+  it("orders approvals by when the pending request was made", () => {
+    const pending = (createdAt: string) => ({
+      source: {
+        pendingRuntimeRequest: {
+          id: "request-1",
+          kind: "command",
+          createdAt: DateTime.makeUnsafe(createdAt),
+        },
+      },
+    });
+    const items = deriveWaitingForYou(
+      [
+        thread("asked-late", {
+          hasPendingApprovals: true,
+          // An earlier run finished long before; it must not date the approval.
+          latestRun: completedRun("2026-12-10T06:00:00.000Z"),
+          ...pending("2026-12-10T11:30:00.000Z"),
+        }),
+        thread("asked-early", {
+          hasPendingApprovals: true,
+          latestRun: completedRun("2026-12-10T10:00:00.000Z"),
+          ...pending("2026-12-10T10:05:00.000Z"),
+        }),
+      ],
+      { now: NOW },
+    );
+    expect(items.map((item) => [item.threadId, item.since])).toEqual([
+      ["asked-early", "2026-12-10T10:05:00.000Z"],
+      ["asked-late", "2026-12-10T11:30:00.000Z"],
+    ]);
+  });
+
   it("can leave unread results out", () => {
     const items = deriveWaitingForYou(
       [
@@ -221,6 +282,38 @@ describe("deriveOpenPullRequests", () => {
     expect(items[0]?.threads.map((t) => t.threadId)).toEqual(["newer", "older"]);
   });
 
+  it("lets the freshest snapshot decide the state across environments", () => {
+    const items = deriveOpenPullRequests([
+      thread("stale-open", {
+        pullRequests: [prLink(8, { state: "open", syncedAt: "2026-12-10T08:00:00.000Z" })],
+      }),
+      thread("fresh-merged", {
+        environmentId: env("env-b"),
+        pullRequests: [prLink(8, { state: "merged", syncedAt: "2026-12-10T11:00:00.000Z" })],
+      }),
+      thread("fresh-open", {
+        pullRequests: [prLink(10, { state: "open", syncedAt: "2026-12-10T11:00:00.000Z" })],
+      }),
+      thread("stale-closed", {
+        environmentId: env("env-b"),
+        pullRequests: [prLink(10, { state: "closed", syncedAt: "2026-12-10T07:00:00.000Z" })],
+      }),
+    ]);
+    expect(items.map((item) => [item.number, item.threads.map((t) => t.threadId)])).toEqual([
+      [10, ["fresh-open", "stale-closed"]],
+    ]);
+  });
+
+  it("does not count unsynced links as open, and counts them separately", () => {
+    const threads = [
+      thread("t1", { pullRequests: [prLink(11, null), prLink(12, { state: "open" })] }),
+      thread("t2", { environmentId: env("env-b"), pullRequests: [prLink(11, null)] }),
+      thread("t3", { pullRequests: [prLink(13, null), prLink(13, { state: "merged" })] }),
+    ];
+    expect(deriveOpenPullRequests(threads).map((item) => item.number)).toEqual([12]);
+    expect(countUnsyncedPullRequests(threads)).toBe(1);
+  });
+
   it("reads a link without a snapshot as unknown", () => {
     expect(pullRequestAttention(prLink(9, null))).toBe("unknown");
     expect(pullRequestAttention(prLink(9, { mergeability: "conflicting" }))).toBe("conflicting");
@@ -274,6 +367,90 @@ describe("deriveRecentAutomationRuns", () => {
       ["ok-new", false],
     ]);
     expect(items[0]?.error).toBe("boom");
+  });
+
+  it("shows a policy block apart from the last run's dispatch result", () => {
+    const [item] = deriveRecentAutomationRuns(
+      [
+        {
+          environmentId: env("env-a"),
+          tasks: [
+            task("blocked-after-success", {
+              lastRunStatus: "succeeded",
+              lastRunAt: "2026-12-10T08:00:00.000Z",
+              blockedByPolicy: "Webhooks are off",
+            }),
+          ],
+        },
+      ],
+      { limit: 3 },
+    );
+    expect(item).toMatchObject({
+      badge: "blocked",
+      blockedReason: "Webhooks are off",
+      error: null,
+      needsLook: true,
+    });
+    expect(automationRunBadge({ lastRunStatus: "succeeded" })).toBe("dispatched");
+    expect(automationRunBadge({ lastRunStatus: "never" })).toBeNull();
+  });
+});
+
+describe("feed coverage", () => {
+  it("reads each environment's shell as loading, unavailable, stale or ready", () => {
+    expect(shellFeedState({ phase: "connected", shellStatus: "live", hasSnapshot: true })).toBe(
+      "ready",
+    );
+    expect(shellFeedState({ phase: "connected", shellStatus: "empty", hasSnapshot: false })).toBe(
+      "loading",
+    );
+    expect(shellFeedState({ phase: "connecting", shellStatus: "empty", hasSnapshot: false })).toBe(
+      "loading",
+    );
+    expect(shellFeedState({ phase: "error", shellStatus: "empty", hasSnapshot: false })).toBe(
+      "unavailable",
+    );
+    expect(shellFeedState({ phase: "offline", shellStatus: "cached", hasSnapshot: true })).toBe(
+      "stale",
+    );
+    expect(
+      shellFeedState({ phase: "connected", shellStatus: "synchronizing", hasSnapshot: true }),
+    ).toBe("stale");
+  });
+
+  it("reads each environment's task list as loading, unavailable or ready", () => {
+    expect(taskFeedState({ phase: "connected", result: "success" })).toBe("ready");
+    expect(taskFeedState({ phase: "connected", result: "initial" })).toBe("loading");
+    expect(taskFeedState({ phase: "connected", result: "failure" })).toBe("unavailable");
+    expect(taskFeedState({ phase: "reconnecting", result: null })).toBe("loading");
+    expect(taskFeedState({ phase: "error", result: null })).toBe("unavailable");
+  });
+
+  it("never reads missing data as all clear", () => {
+    const feed = (label: string, state: "loading" | "unavailable" | "stale" | "ready") => ({
+      label,
+      state,
+    });
+    // Cold start: nothing has loaded yet.
+    expect(summarizeFeedCoverage([feed("Mac", "loading")]).kind).toBe("loading");
+    // No environment at all, or only failed ones, is not "empty".
+    expect(summarizeFeedCoverage([]).kind).toBe("unavailable");
+    expect(summarizeFeedCoverage([feed("Mac", "unavailable")]).kind).toBe("unavailable");
+    const partial = summarizeFeedCoverage([
+      feed("Mac", "ready"),
+      feed("Server", "stale"),
+      feed("Laptop", "unavailable"),
+      feed("Mini", "loading"),
+    ]);
+    expect(partial).toEqual({
+      kind: "partial",
+      loading: ["Mini"],
+      stale: ["Server"],
+      unavailable: ["Laptop"],
+    });
+    expect(summarizeFeedCoverage([feed("Mac", "ready"), feed("Server", "ready")]).kind).toBe(
+      "complete",
+    );
   });
 });
 

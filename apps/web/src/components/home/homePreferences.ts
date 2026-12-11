@@ -19,6 +19,44 @@ export function writeOpenHomeOnStart(value: boolean): void {
   } catch {}
 }
 
+// Set once the index route has made its startup decision in this page load, whatever it was.
+let startupDecisionMade = false;
+
+export function markHomeStartupHandled(): void {
+  startupDecisionMade = true;
+}
+
+export function isHomeStartupHandled(): boolean {
+  return startupDecisionMade;
+}
+
+/**
+ * "Open on start" applies to app startup only: the index route on the session's first history
+ * entry (TanStack's `__TSR_index` 0), and only the first time the index route decides. Returning
+ * to `/` later pushes a new entry, so it keeps the normal draft landing.
+ */
+export function isAppStartupLocation(input: {
+  readonly enabled: boolean;
+  readonly handled: boolean;
+  readonly historyIndex: number | undefined;
+}): boolean {
+  return input.enabled && !input.handled && (input.historyIndex ?? 0) === 0;
+}
+
+/**
+ * What the index route does at startup. Home only replaces the draft landing when a project
+ * exists, so the no-projects setup screen is never hidden; until projects are known it waits.
+ */
+export function homeStartupAction(input: {
+  readonly startup: boolean;
+  readonly hasProjects: boolean;
+  readonly bootstrapped: boolean;
+}): "home" | "wait" | "landing" {
+  if (!input.startup) return "landing";
+  if (input.hasProjects) return "home";
+  return input.bootstrapped ? "landing" : "wait";
+}
+
 /** Mod+Shift+0. Free in the 6042 default keybindings; mod+0 is zoom reset. */
 export function isHomeShortcut(event: KeyboardEvent, isMac: boolean): boolean {
   const mod = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;

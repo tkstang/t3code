@@ -1,27 +1,41 @@
 import { useAtomValue } from "@effect/atom-react";
+import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { AsyncResult } from "effect/reactivity";
-import { T, useGT } from "gt-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { msg, T, useGT, useMessages, type Msg } from "gt-react";
+import { type MouseEvent, type ReactNode, useEffect, useState } from "react";
 
+import { useOpenLink } from "../../browser/useOpenLink";
 import { isElectron } from "../../env";
+import { useClientSettings } from "../../hooks/useSettings";
+import { pullRequestLinkPanelTarget } from "../../lib/openPullRequestLink";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { useProjects, useVisibleThreadShells } from "../../state/entities";
 import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
-import { useEnvironments } from "../../state/environments";
+import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
+import { formatEnvironmentQueryError } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
+import { environmentShell } from "../../state/shell";
 import { Badge } from "../ui/badge";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarInset } from "../ui/sidebar";
+import { stackedThreadToast, toastManager } from "../ui/toast";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import {
+  type AutomationRunBadge,
   type AutomationRunItem,
+  countUnsyncedPullRequests,
   deriveOpenPullRequests,
   deriveRecentAutomationRuns,
   deriveWaitingForYou,
+  type FeedCoverage,
   formatAgo,
   type OpenPullRequestItem,
   type PullRequestAttention,
+  shellFeedState,
+  summarizeFeedCoverage,
+  taskFeedState,
   type WaitingItem,
   type WaitingReason,
 } from "./homePage.logic";
@@ -30,6 +44,14 @@ import { HOME_SHORTCUT_LABEL, readOpenHomeOnStart, writeOpenHomeOnStart } from "
 const scheduledTasksByEnvironmentAtom = environmentAtomList(
   "home-scheduled-tasks",
   (environmentId) => serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
+);
+const shellStatusByEnvironmentAtom = environmentAtomList(
+  "home-shell-status",
+  environmentShell.statusAtom,
+);
+const shellHasSnapshotByEnvironmentAtom = environmentAtomList(
+  "home-shell-has-snapshot",
+  environmentShell.hasSnapshotAtom,
 );
 
 /** Re-render once a minute so relative times and snooze ends stay current. */
@@ -43,13 +65,14 @@ function useMinuteClock(): string {
   return now;
 }
 
-const WAITING_LABEL: Record<WaitingReason, string> = {
-  approval: "Approval",
-  input: "Question",
-  request: "Guest message",
-  failed: "Failed",
-  limited: "Usage limit",
-  finished: "Unread result",
+// Same strings (and contexts) as the sidebar row status, so they reuse its translations.
+const WAITING_LABEL: Record<WaitingReason, string | Msg> = {
+  approval: msg({ context: "thread status: needs approval" })`Approval`,
+  input: msg({ context: "thread status: needs user input" })`Input`,
+  request: msg({ context: "thread status: guest request" })`Request`,
+  failed: msg({ context: "thread status" })`Failed`,
+  limited: msg({ context: "thread status: usage limited" })`Limited`,
+  finished: msg({ context: "thread status" })`Done`,
 };
 
 const WAITING_VARIANT: Record<WaitingReason, "warning" | "error" | "info" | "secondary"> = {
@@ -61,16 +84,17 @@ const WAITING_VARIANT: Record<WaitingReason, "warning" | "error" | "info" | "sec
   finished: "info",
 };
 
-const PR_LABEL: Record<PullRequestAttention, string> = {
-  failing: "Checks failing",
-  "changes-requested": "Changes requested",
-  conflicting: "Conflicts",
-  rebase: "Needs rebase",
-  pending: "Checks running",
-  "review-required": "Review required",
-  ready: "Checks passing",
-  approved: "Approved",
-  unknown: "Not synced",
+// Reuses the pull request page's strings where one says the same thing.
+const PR_LABEL: Record<PullRequestAttention, string | Msg> = {
+  failing: msg("Checks failing"),
+  "changes-requested": msg("Changes requested"),
+  conflicting: msg("Has conflicts"),
+  rebase: msg("Needs rebase"),
+  pending: msg("Checks running"),
+  "review-required": msg("Review required"),
+  ready: msg("Checks passing"),
+  approved: msg({ context: "review decision" })`Approved`,
+  unknown: msg("Not synced"),
 };
 
 const PR_VARIANT: Record<PullRequestAttention, "error" | "warning" | "success" | "secondary"> = {
@@ -85,9 +109,45 @@ const PR_VARIANT: Record<PullRequestAttention, "error" | "warning" | "success" |
   unknown: "secondary",
 };
 
+/** Dispatch status, never the agent's outcome: "Dispatched" means the run started. */
+const RUN_LABEL: Record<AutomationRunBadge, string | Msg> = {
+  blocked: msg("Blocked by policy"),
+  failed: msg("Dispatch failed"),
+  running: msg({ context: "scheduled task run status" })`Running`,
+  dispatched: msg("Dispatched"),
+};
+
+const RUN_VARIANT: Record<AutomationRunBadge, "error" | "warning" | "info" | "secondary"> = {
+  blocked: "warning",
+  failed: "error",
+  running: "info",
+  dispatched: "secondary",
+};
+
+interface CoverageNotes {
+  readonly loading: (environments: string) => string | Msg;
+  readonly stale: (environments: string) => string | Msg;
+  readonly unavailable: (environments: string) => string | Msg;
+}
+
+const THREAD_COVERAGE_NOTES: CoverageNotes = {
+  loading: (environments) => msg`Loading threads on ${{ environments }}`,
+  stale: (environments) => msg`Not live, showing saved threads: ${{ environments }}`,
+  unavailable: (environments) => msg`Could not load threads: ${{ environments }}`,
+};
+
+// The Scheduled tasks settings page's own summaries.
+const TASK_COVERAGE_NOTES: CoverageNotes = {
+  loading: (environments) => msg`Loading scheduled tasks on ${{ environments }}`,
+  stale: (environments) => msg`Not connected: ${{ environments }}`,
+  unavailable: (environments) => msg`Could not load scheduled tasks: ${{ environments }}`,
+};
+
 export function HomePage() {
   const gt = useGT();
+  const messages = useMessages();
   const navigate = useNavigate();
+  const openPullRequest = useOpenHomePullRequest();
   const now = useMinuteClock();
   const nowMs = Date.parse(now);
   const threads = useVisibleThreadShells();
@@ -95,7 +155,13 @@ export function HomePage() {
   const { environments } = useEnvironments();
   const [openOnStart, setOpenOnStart] = useState(readOpenHomeOnStart);
 
-  const connectedIds = environments.flatMap((environment) =>
+  const enabled = environments.filter((environment) => environment.entry.enabled);
+  const enabledIds = enabled.map((environment) => environment.environmentId);
+  const shellStatuses = useAtomValue(shellStatusByEnvironmentAtom(environmentIdsKey(enabledIds)));
+  const shellSnapshots = useAtomValue(
+    shellHasSnapshotByEnvironmentAtom(environmentIdsKey(enabledIds)),
+  );
+  const connectedIds = enabled.flatMap((environment) =>
     environment.connection.phase === "connected" && environment.serverConfig !== null
       ? [environment.environmentId]
       : [],
@@ -109,8 +175,47 @@ export function HomePage() {
     return data === null ? [] : [{ environmentId, tasks: data.tasks }];
   });
 
+  // Missing data never reads as all clear: each panel knows which environments it has heard from.
+  const threadCoverage = summarizeFeedCoverage(
+    enabled.map((environment, index) => ({
+      label: environment.label,
+      state: shellFeedState({
+        phase: environment.connection.phase,
+        shellStatus: shellStatuses[index] ?? "empty",
+        hasSnapshot: shellSnapshots[index] ?? false,
+      }),
+    })),
+  );
+  const taskCoverage = summarizeFeedCoverage(
+    enabled.map((environment) => {
+      const index = connectedIds.indexOf(environment.environmentId);
+      const query = index < 0 ? undefined : taskQueries[index];
+      const state = taskFeedState({
+        phase: environment.connection.phase,
+        result:
+          query === undefined
+            ? index < 0
+              ? null
+              : "initial"
+            : query._tag === "Success"
+              ? "success"
+              : query._tag === "Failure"
+                ? "failure"
+                : "initial",
+      });
+      const reason =
+        query?._tag === "Failure"
+          ? formatEnvironmentQueryError(query.cause, messages)
+          : index < 0 && state === "unavailable"
+            ? connectionStatusTitle(environment.connection, messages)
+            : null;
+      return { label: reason ? `${environment.label} (${reason})` : environment.label, state };
+    }),
+  );
+
   const waiting = deriveWaitingForYou(threads, { now });
   const pullRequests = deriveOpenPullRequests(threads);
+  const unsyncedPullRequests = countUnsyncedPullRequests(threads);
   const runs = deriveRecentAutomationRuns(tasksByEnvironment, { limit: 12 });
 
   const projectTitle = (environmentId: EnvironmentId, projectId: string) =>
@@ -129,7 +234,7 @@ export function HomePage() {
     >
       <WorkspacePageHeader electron={isElectron} className="border-b">
         <h1 className="flex-1 truncate text-sm font-medium">
-          <T>Home</T>
+          {gt({ context: "the home screen" })`Home`}
         </h1>
         <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
           <input
@@ -149,6 +254,8 @@ export function HomePage() {
           <HomePanel
             title={gt`Waiting for you`}
             count={waiting.length}
+            coverage={threadCoverage}
+            notes={THREAD_COVERAGE_NOTES}
             empty={gt`Nothing is waiting on you.`}
             className="lg:col-span-2"
           >
@@ -166,25 +273,30 @@ export function HomePage() {
           <HomePanel
             title={gt`Open pull requests`}
             count={pullRequests.length}
+            coverage={threadCoverage}
+            notes={THREAD_COVERAGE_NOTES}
             empty={gt`No open pull requests are linked to a thread.`}
+            footer={
+              unsyncedPullRequests > 0
+                ? gt`Linked pull requests not synced yet, state unknown: ${unsyncedPullRequests}`
+                : null
+            }
           >
             {pullRequests.map((item) => (
               <PullRequestRow
                 key={item.key}
                 item={item}
                 onOpenThread={openThread}
-                onOpenPullRequest={() =>
-                  void navigate({
-                    to: "/pull-requests",
-                    search: { involvement: "all", state: "open", selectedUrl: item.url },
-                  })
-                }
+                onOpenPullRequest={(event) => openPullRequest(event, item)}
               />
             ))}
           </HomePanel>
           <HomePanel
-            title={gt`Recent automation runs`}
+            title={gt`Latest run of each scheduled task`}
+            subtitle={gt`Dispatch status: whether each task's latest run started, not how the agent did.`}
             count={runs.length}
+            coverage={taskCoverage}
+            notes={TASK_COVERAGE_NOTES}
             empty={gt`No scheduled task has run yet.`}
           >
             {runs.map((item) => (
@@ -215,24 +327,122 @@ export function HomePage() {
 
 function HomePanel(props: {
   readonly title: string;
+  readonly subtitle?: string;
   readonly count: number;
+  readonly coverage: FeedCoverage;
+  readonly notes: CoverageNotes;
   readonly empty: string;
+  readonly footer?: string | null;
   readonly className?: string;
   readonly children: ReactNode;
 }) {
+  const gt = useGT();
+  const messages = useMessages();
+  const { coverage } = props;
+  // Only a panel that heard from every environment may say there is nothing.
+  const emptyText =
+    coverage.kind === "complete"
+      ? props.empty
+      : coverage.kind === "loading"
+        ? gt`Loading`
+        : coverage.kind === "unavailable"
+          ? gt`Not available: no environment has sent this yet.`
+          : gt`Nothing here from the environments that answered.`;
+  const notes =
+    coverage.kind === "partial"
+      ? (["loading", "stale", "unavailable"] as const).flatMap((kind) =>
+          coverage[kind].length > 0
+            ? [{ kind, text: props.notes[kind](coverage[kind].join(", ")) }]
+            : [],
+        )
+      : [];
   return (
-    <section className={`rounded-lg border bg-card ${props.className ?? ""}`}>
-      <header className="flex items-center gap-2 border-b px-3 py-2">
-        <h2 className="text-sm font-medium">{props.title}</h2>
-        <span className="text-xs text-muted-foreground">{props.count}</span>
+    <section
+      className={`rounded-lg border bg-card ${props.className ?? ""}`}
+      aria-busy={coverage.kind === "loading"}
+    >
+      <header className="border-b px-3 py-2">
+        <div className="flex items-center gap-2">
+          <h2 className="text-sm font-medium">{props.title}</h2>
+          <span className="text-xs text-muted-foreground">
+            {coverage.kind === "complete" || props.count > 0 ? props.count : "–"}
+          </span>
+        </div>
+        {props.subtitle ? <p className="text-xs text-muted-foreground">{props.subtitle}</p> : null}
       </header>
+      {notes.length > 0 ? (
+        <div role="status" className="border-b px-3 py-1.5 text-xs text-warning-foreground">
+          {notes.map((note) => (
+            <p key={note.kind}>{messages(note.text)}</p>
+          ))}
+        </div>
+      ) : null}
       {props.count === 0 ? (
-        <p className="px-3 py-4 text-sm text-muted-foreground">{props.empty}</p>
+        <p className="px-3 py-4 text-sm text-muted-foreground">{emptyText}</p>
       ) : (
         <ul className="divide-y">{props.children}</ul>
       )}
+      {props.footer ? (
+        <p className="border-t px-3 py-1.5 text-xs text-muted-foreground">{props.footer}</p>
+      ) : null}
     </section>
   );
+}
+
+/**
+ * Opens a pull request the way a PR link in a thread does (`pullRequestLinkPanelTarget`, the
+ * opener's own resolver), scoped to the linked thread's environment and project so the pull
+ * requests page selects it. Modified clicks, or the in-app setting off, open it in the browser.
+ */
+function useOpenHomePullRequest() {
+  const navigate = useNavigate();
+  const messages = useMessages();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const openInApp = useClientSettings((settings) => settings.pullRequestLinksOpenInApp);
+  const openLink = useOpenLink(undefined);
+  return (event: MouseEvent<HTMLElement>, item: OpenPullRequestItem) => {
+    if (event.button > 1) return;
+    event.preventDefault();
+    const external =
+      event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button === 1;
+    if (openInApp && !external) {
+      const thread = item.threads[0];
+      const resolve = (scoped: boolean) =>
+        pullRequestLinkPanelTarget({
+          url: item.url,
+          environmentId: scoped ? thread?.environmentId : undefined,
+          projectId: scoped ? thread?.projectId : undefined,
+          primaryEnvironmentId,
+          lendHostProject: false,
+        });
+      // The linked thread's project first; then any environment with a matching project.
+      const target = (thread ? resolve(true) : null) ?? resolve(false);
+      if (target !== null) {
+        void navigate({
+          to: "/pull-requests",
+          search: {
+            involvement: "all",
+            state: "all",
+            repository: target.repository,
+            number: target.number,
+            ...(target.host === undefined ? {} : { selectedHost: target.host }),
+            selectedProjectId: target.project.id,
+            selectedEnvironmentId: target.project.environmentId,
+          },
+        });
+        return;
+      }
+    }
+    void openLink(item.url, { event }).catch((error: unknown) => {
+      console.error(error);
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: messages(msg("Unable to open pull request link")),
+        }),
+      );
+    });
+  };
 }
 
 const rowButton =
@@ -245,12 +455,13 @@ function WaitingRow(props: {
   readonly nowMs: number;
   readonly onOpen: () => void;
 }) {
+  const messages = useMessages();
   const { item } = props;
   return (
     <li>
       <button type="button" className={rowButton} onClick={props.onOpen}>
         <Badge variant={WAITING_VARIANT[item.reason]} size="sm">
-          {WAITING_LABEL[item.reason]}
+          {messages(WAITING_LABEL[item.reason])}
         </Badge>
         <span className="min-w-0 flex-1 truncate">{item.title}</span>
         <span className="shrink-0 truncate text-xs text-muted-foreground">
@@ -267,22 +478,23 @@ function WaitingRow(props: {
 function PullRequestRow(props: {
   readonly item: OpenPullRequestItem;
   readonly onOpenThread: (environmentId: EnvironmentId, threadId: ThreadId) => void;
-  readonly onOpenPullRequest: () => void;
+  readonly onOpenPullRequest: (event: MouseEvent<HTMLElement>) => void;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const { item } = props;
   const firstThread = item.threads[0];
   return (
     <li className="flex items-center gap-2 px-3 py-2 text-sm">
       <Badge variant={PR_VARIANT[item.attention]} size="sm">
-        {PR_LABEL[item.attention]}
+        {messages(PR_LABEL[item.attention])}
       </Badge>
       <button
         type="button"
         className="min-w-0 flex-1 cursor-pointer truncate text-left hover:underline"
         onClick={props.onOpenPullRequest}
       >
-        {item.isDraft ? `${gt`Draft`} · ` : ""}
+        {item.isDraft ? `${gt({ context: "pull request filter" })`Draft`} · ` : ""}
         {item.title}
       </button>
       <span className="shrink-0 text-xs text-muted-foreground">
@@ -302,13 +514,6 @@ function PullRequestRow(props: {
   );
 }
 
-const RUN_LABEL: Record<AutomationRunItem["status"], string> = {
-  never: "Blocked",
-  running: "Running",
-  succeeded: "Succeeded",
-  failed: "Failed",
-};
-
 function AutomationRow(props: {
   readonly item: AutomationRunItem;
   readonly environment: string | null;
@@ -317,17 +522,13 @@ function AutomationRow(props: {
   readonly onOpenTask: () => void;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const { item } = props;
-  const variant =
-    item.status === "failed" || item.status === "never"
-      ? "error"
-      : item.status === "running"
-        ? "info"
-        : "success";
+  const detail = item.blockedReason ?? item.error;
   return (
     <li className="flex items-center gap-2 px-3 py-2 text-sm">
-      <Badge variant={variant} size="sm">
-        {RUN_LABEL[item.status]}
+      <Badge variant={RUN_VARIANT[item.badge]} size="sm">
+        {messages(RUN_LABEL[item.badge])}
       </Badge>
       <button
         type="button"
@@ -335,10 +536,19 @@ function AutomationRow(props: {
         onClick={props.onOpenThread ?? props.onOpenTask}
       >
         {item.title}
-        {item.enabled ? "" : ` (${gt`paused`})`}
+        {item.enabled ? "" : ` (${gt`Paused`})`}
       </button>
-      {item.error ? (
-        <span className="max-w-48 shrink truncate text-xs text-destructive">{item.error}</span>
+      {detail ? (
+        <SharedTooltipTrigger
+          render={
+            <span
+              className={`max-w-48 shrink truncate text-xs ${item.blockedReason ? "text-warning-foreground" : "text-destructive"}`}
+            />
+          }
+          label={detail}
+        >
+          {detail}
+        </SharedTooltipTrigger>
       ) : null}
       {props.environment ? (
         <span className="shrink-0 text-xs text-muted-foreground">{props.environment}</span>
