@@ -7,16 +7,9 @@ import {
   useRef,
   useState,
   type CSSProperties,
-  type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
 
-import {
-  threadContextDropTargetProps,
-  useThreadContextDrop,
-  useThreadContextDragGhost,
-} from "../components/chat/threadContextDrag";
-import type { ThreadContextDropRef } from "../components/chat/threadContextDrop.logic";
 import { ThreadRouteView } from "../components/ThreadRouteView";
 import { sideChatShortcutOwner } from "../components/chat/useChatShortcuts";
 import { SidebarInset } from "../components/ui/sidebar";
@@ -24,25 +17,34 @@ import { toastManager } from "../components/ui/toast";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { pinShortcutCommand } from "../keybindings";
-import { cn } from "../lib/utils";
+import { observeResize } from "../lib/observeResize";
 import { registerCommands } from "../shortcuts/dispatcher";
 import { readThreadShell } from "../state/entities";
 import { buildThreadRouteParams, type ThreadRouteTarget } from "../threadRoutes";
 import {
-  enforceMinFraction,
-  equalRatios,
-  feasibleMinFraction,
   findSplitForThread,
   MAX_SPLIT_PANES,
-  MIN_PANE_WIDTH_PX,
-  normalizeRatios,
-  resizeRatios,
+  panesOf,
   routeSurvivor,
   type SavedSplit,
 } from "./splitPanes.logic";
+import { SplitDivider } from "./SplitDivider";
+import { SplitDropOverlay } from "./SplitDropOverlay";
 import { SplitSecondaryPane } from "./SplitSecondaryPane";
 import { SplitLifecycleReconciler, usePaneLifecycle } from "./SplitLifecycle";
 import { SPLIT_COPY } from "./copy";
+import {
+  fitTree,
+  type FracRect,
+  gridSize,
+  leaf,
+  leavesOf,
+  type PaneNode,
+  pathOf,
+  previewPlacement,
+  type PxSize,
+  treeGeometry,
+} from "./splitTree";
 import { useSplitPanesStore } from "./splitPanesStore";
 
 /**
@@ -97,7 +99,7 @@ export function SplitAwareThreadRouteView(props: {
       <>
         <ThreadRouteView target={shownTarget} background={background} />
         {shownRef !== null && wide && !background ? (
-          <PaneDropZones paneRef={shownRef} index={0} paneCount={1} focused />
+          <SplitDropOverlay root={leaf(shownRef)} routeRef={shownRef} />
         ) : null}
       </>
     );
@@ -119,6 +121,53 @@ export function SplitAwareThreadRouteView(props: {
   );
 }
 
+/** The grid area's size, or null before the first measurement. */
+function useAreaSize() {
+  const ref = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState<PxSize | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows the split area's size in the DOM, which the pane minimums depend on
+  useLayoutEffect(() => {
+    const area = ref.current;
+    if (area === null) return;
+    const read = () =>
+      setSize((current) =>
+        current?.width === area.clientWidth && current.height === area.clientHeight
+          ? current
+          : { width: area.clientWidth, height: area.clientHeight },
+      );
+    read();
+    return observeResize(area, read);
+  }, []);
+  return [ref, size] as const;
+}
+
+const percent = (fraction: number) => `${fraction * 100}%`;
+
+/** Places a pane in the grid, and gives a pane away from a window edge none of its titlebar room. */
+function paneStyle(rect: FracRect): CSSProperties {
+  const top = rect.y < 1e-6;
+  const left = rect.x < 1e-6;
+  const right = rect.x + rect.w > 1 - 1e-6;
+  return {
+    left: percent(rect.x),
+    top: percent(rect.y),
+    width: percent(rect.w),
+    height: percent(rect.h),
+    ...(top ? {} : { "--workspace-controls-top": "0px" }),
+    // Room a collapsed sidebar's controls take, which only the top left pane has beside it.
+    ...(top && left ? {} : { "--workspace-titlebar-content-left": "0.75rem" }),
+    ...(top && right
+      ? {}
+      : { "--workspace-controls-right": "0.75rem", "--workspace-native-controls-inset": "0px" }),
+  } as CSSProperties;
+}
+
+// Layout containment makes the routed ChatView's fixed titlebar controls sit in its own pane.
+// Upstream sizes its inset to the window; here it fills the pane. A header below the top row must
+// not drag the window (`initial`, as `.drag-region` in index.css explains).
+const PANE_CLASS =
+  "absolute flex min-h-0 min-w-0 flex-col overflow-hidden border-border [contain:layout] data-[split-inner-x=true]:border-l data-[split-inner-y=true]:border-t data-[split-inner-y=true]:[&_.drag-region]:[-webkit-app-region:initial] [&>[data-slot=sidebar-inset]]:h-full!";
+
 function SplitWorkspace(props: {
   readonly split: SavedSplit;
   readonly routeRef: ScopedThreadRef;
@@ -127,20 +176,18 @@ function SplitWorkspace(props: {
 }) {
   const { split, routeRef, target, background } = props;
   const navigate = useNavigate();
-  const rowRef = useRef<HTMLDivElement>(null);
+  const [areaRef, area] = useAreaSize();
   const routeKey = scopedThreadKey(routeRef);
-  const focusedIndex = split.panes.findIndex((pane) => scopedThreadKey(pane) === routeKey);
-  const savedRatios = normalizeRatios(split.ratios, split.panes.length);
   // A divider drag draws from this draft and writes the store once, on release.
-  const [draft, setDraft] = useState<{
-    readonly splitId: string;
-    readonly ratios: ReadonlyArray<number>;
-  } | null>(null);
-  const ratios =
-    draft !== null && draft.splitId === split.id && draft.ratios.length === split.panes.length
-      ? draft.ratios
-      : savedRatios;
-  const setRatios = useSplitPanesStore((state) => state.setRatios);
+  const [draft, setDraft] = useState<{ readonly from: PaneNode; readonly root: PaneNode } | null>(
+    null,
+  );
+  const saved = draft !== null && draft.from === split.root ? draft.root : split.root;
+  const size = area === null ? null : gridSize(saved, area);
+  // Drawn weights: a pane saved under its minimum, on a larger window, is drawn at it.
+  const root = size === null ? saved : fitTree(saved, size);
+  const { panes: rects, dividers } = treeGeometry(root);
+  const setRoot = useSplitPanesStore((state) => state.setRoot);
   const removeThread = useSplitPanesStore((state) => state.removeThread);
   const dissolve = useSplitPanesStore((state) => state.dissolve);
   const focusPane = useStableCallback((ref: ScopedThreadRef) =>
@@ -156,124 +203,76 @@ function SplitWorkspace(props: {
       ? null
       : routeSurvivor(split, routeRef, new Map([[routeKey, routeLifecycle.verdict]]));
 
-  // What a resize starts from, read when it starts: the pane widths as drawn (a narrowed row can
-  // draw a pane at its pixel floor, wider than its saved ratio) and the smallest share a pane may
-  // take. `null` when the panes overflow the row at their minimum width, where no ratio would show
-  // and resizing (reset included) is off.
-  const resizeStart = (): ResizeStart | null => {
-    const row = rowRef.current;
-    const min = feasibleMinFraction(row?.getBoundingClientRect().width ?? 0, split.panes.length);
-    if (row === null || min === null) return null;
+  const paneProps = (key: string) => {
+    const rect = rects.get(key)!;
     return {
-      ratios: enforceMinFraction(measuredRatios(row, split.panes.length) ?? ratios, min),
-      min,
+      "data-split-slot": key,
+      "data-split-inner-x": rect.x > 1e-6,
+      "data-split-inner-y": rect.y > 1e-6,
+      className: PANE_CLASS,
+      style: paneStyle(rect),
     };
   };
-
-  // Children keep one order so the routed ChatView never remounts when focus moves between panes;
-  // CSS `order` places each pane and divider in the split's sequence.
-  const paneStyle = (index: number): CSSProperties => ({
-    order: index * 2,
-    flexGrow: ratios[index] ?? 1,
-    flexShrink: 1,
-    flexBasis: 0,
-    minWidth: MIN_PANE_WIDTH_PX,
-  });
-  // Known limit: the routed right panel chooses inline vs sheet by viewport (`rightPanelLayout.ts`,
-  // 980px), not pane width, so in a narrow routed pane it can squeeze the chat to its floor.
-  // A pane-width breakpoint needs an upstream right-panel edit; the fork leaves it.
+  // Panes are flat siblings, never nested like the tree, and the routed one keeps one key, so no
+  // change of layout or focus remounts a chat. Known limit: upstream's right panel picks inline or
+  // sheet by window width, not pane width, so it can squeeze a narrow routed pane.
   return (
     <SidebarInset
       className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh"
       inert={background}
     >
-      <div ref={rowRef} className="relative flex h-full min-h-0 min-w-0 flex-1 overflow-x-auto">
+      <div ref={areaRef} className="relative min-h-0 min-w-0 flex-1 overflow-auto">
         <div
-          key="route"
-          data-split-pane-focused="true"
-          data-split-pane-slot={focusedIndex}
-          // Layout containment makes the routed ChatView's fixed titlebar controls sit in this pane.
-          className="relative flex min-h-0 flex-col [contain:layout]"
-          style={paneStyle(focusedIndex)}
+          data-split-grid
+          className="relative"
+          style={size === null ? { width: "100%", height: "100%" } : { ...size }}
         >
-          <div
-            aria-hidden
-            className="pointer-events-none absolute inset-x-0 top-0 z-40 h-0.5 bg-primary"
-          />
-          {/* Under a modal the route stays put; the forward runs when the thread's route returns. */}
-          {routeSurvivorRef !== null && !background ? (
-            <Navigate
-              to="/$environmentId/$threadId"
-              params={buildThreadRouteParams(routeSurvivorRef)}
-              replace
-            />
-          ) : (
-            <ThreadRouteView target={target} background={background} />
-          )}
-          {background ? null : (
-            <PaneDropZones
-              paneRef={routeRef}
-              index={focusedIndex}
-              paneCount={split.panes.length}
-              focused
-            />
-          )}
-        </div>
-        {split.panes.map((paneRef, index) =>
-          index === focusedIndex ? null : (
+          <div key="route" data-split-pane-focused="true" {...paneProps(routeKey)}>
             <div
-              key={scopedThreadKey(paneRef)}
-              data-split-pane-slot={index}
-              className="relative flex min-h-0 flex-col border-l border-border [contain:layout]"
-              style={paneStyle(index)}
-            >
-              <SplitSecondaryPane
-                threadRef={paneRef}
-                background={background}
-                onFocus={() => void focusPane(paneRef)}
-                onRemove={() => removeThread(paneRef)}
-                onUnsplit={() => dissolve(split.id)}
+              aria-hidden
+              className="pointer-events-none absolute inset-x-0 top-0 z-40 h-0.5 bg-primary"
+            />
+            {/* Under a modal the route stays put; the forward runs when the thread's route returns. */}
+            {routeSurvivorRef !== null && !background ? (
+              <Navigate
+                to="/$environmentId/$threadId"
+                params={buildThreadRouteParams(routeSurvivorRef)}
+                replace
               />
-              {background ? null : (
-                <PaneDropZones
-                  paneRef={paneRef}
-                  index={index}
-                  paneCount={split.panes.length}
-                  focused={false}
+            ) : (
+              <ThreadRouteView target={target} background={background} />
+            )}
+          </div>
+          {panesOf(split).map((paneRef) => {
+            const key = scopedThreadKey(paneRef);
+            return key === routeKey ? null : (
+              <div key={key} {...paneProps(key)}>
+                <SplitSecondaryPane
+                  threadRef={paneRef}
+                  background={background}
+                  onFocus={() => void focusPane(paneRef)}
+                  onRemove={() => removeThread(paneRef)}
+                  onUnsplit={() => dissolve(split.id)}
                 />
-              )}
-            </div>
-          ),
-        )}
-        {split.panes.slice(1).map((pane, index) => (
-          <SplitResizeHandle
-            key={`divider:${scopedThreadKey(pane)}`}
-            order={index * 2 + 1}
-            resizeStart={resizeStart}
-            onDrag={(startRatios, deltaPx, min) => {
-              const width = rowRef.current?.getBoundingClientRect().width ?? 0;
-              if (width > 0) {
-                setDraft({
-                  splitId: split.id,
-                  ratios: resizeRatios(startRatios, index, deltaPx / width, min),
-                });
-              }
-            }}
-            onDragEnd={() => {
-              if (draft !== null && draft.splitId === split.id) setRatios(split.id, draft.ratios);
-              setDraft(null);
-            }}
-            onStep={(delta) => {
-              const start = resizeStart();
-              if (start !== null) {
-                setRatios(split.id, resizeRatios(start.ratios, index, delta, start.min));
-              }
-            }}
-            onReset={() => {
-              if (resizeStart() !== null) setRatios(split.id, equalRatios(split.panes.length));
-            }}
-          />
-        ))}
+              </div>
+            );
+          })}
+          {size === null
+            ? null
+            : dividers.map((divider) => (
+                <SplitDivider
+                  key={`${divider.path.join(".")}:${divider.index}`}
+                  divider={divider}
+                  root={root}
+                  size={size}
+                  onPreview={(next) =>
+                    setDraft(next === null ? null : { from: split.root, root: next })
+                  }
+                  onCommit={(next) => setRoot(split.id, next)}
+                />
+              ))}
+          {background ? null : <SplitDropOverlay root={root} routeRef={routeRef} />}
+        </div>
       </div>
     </SidebarInset>
   );
@@ -366,83 +365,13 @@ function useRouteOwnedShortcuts(
   }, [background, focusPane]);
 }
 
-interface ResizeStart {
-  readonly ratios: ReadonlyArray<number>;
-  readonly min: number;
-}
-
-/** Each pane's drawn share of the row, in split order; `null` until every pane has a width. */
-function measuredRatios(row: HTMLElement, count: number): ReadonlyArray<number> | null {
-  const widths = Array.from({ length: count }, () => 0);
-  for (const pane of row.querySelectorAll<HTMLElement>(":scope > [data-split-pane-slot]")) {
-    const slot = Number(pane.dataset.splitPaneSlot);
-    if (Number.isInteger(slot) && slot >= 0 && slot < count) {
-      widths[slot] = pane.getBoundingClientRect().width;
-    }
-  }
-  const total = widths.reduce((sum, width) => sum + width, 0);
-  return widths.every((width) => width > 0) ? widths.map((width) => width / total) : null;
-}
-
-function SplitResizeHandle(props: {
-  readonly order: number;
-  readonly resizeStart: () => ResizeStart | null;
-  readonly onDrag: (startRatios: ReadonlyArray<number>, deltaPx: number, min: number) => void;
-  readonly onDragEnd: () => void;
-  readonly onStep: (delta: number) => void;
-  readonly onReset: () => void;
-}) {
-  const drag = useRef<{ x: number; ratios: ReadonlyArray<number>; min: number } | null>(null);
-  const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return;
-    const start = props.resizeStart();
-    if (start === null) return;
-    event.preventDefault();
-    event.currentTarget.setPointerCapture(event.pointerId);
-    drag.current = { x: event.clientX, ...start };
-  };
-  const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (drag.current === null) return;
-    props.onDrag(drag.current.ratios, event.clientX - drag.current.x, drag.current.min);
-  };
-  const end = () => {
-    if (drag.current === null) return;
-    drag.current = null;
-    props.onDragEnd();
-  };
-  return (
-    <div
-      role="separator"
-      aria-orientation="vertical"
-      aria-label={SPLIT_COPY.resizePanes}
-      tabIndex={0}
-      className="group relative z-30 -mx-1 w-2 shrink-0 cursor-col-resize touch-none outline-none"
-      style={{ order: props.order }}
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={end}
-      onPointerCancel={end}
-      onLostPointerCapture={end}
-      onDoubleClick={props.onReset}
-      onKeyDown={(event) => {
-        const step = event.key === "ArrowLeft" ? -0.02 : event.key === "ArrowRight" ? 0.02 : 0;
-        if (step === 0) return;
-        event.preventDefault();
-        props.onStep(step);
-      }}
-    >
-      <div className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-transparent transition-colors group-hover:bg-primary/60 group-focus-visible:bg-primary" />
-    </div>
-  );
-}
-
 /**
  * Option-click on a sidebar thread opens it beside the thread on screen, without a drag. The
  * sidebar gives that click no meaning of its own; a thread already in this split, and a click with
  * no thread on screen, keep the sidebar's plain click.
  */
 function useOptionClickToSplit(anchor: ScopedThreadRef | null) {
-  const addPaneBeside = useSplitPanesStore((state) => state.addPaneBeside);
+  const place = useSplitPanesStore((state) => state.place);
   const onClick = useStableCallback((event: MouseEvent) => {
     if (anchor === null || event.button !== 0 || !event.altKey) return;
     if (event.metaKey || event.ctrlKey || event.shiftKey) return;
@@ -452,12 +381,13 @@ function useOptionClickToSplit(anchor: ScopedThreadRef | null) {
     const clicked = key == null ? null : parseScopedThreadKey(key);
     // Shelf, group and draft rows carry the same attribute; only a listed thread can be a pane.
     if (clicked === null || readThreadShell(clicked) === null) return;
-    const result = addPaneBeside(anchor, clicked);
-    if (result === "unchanged") return;
+    const split = findSplitForThread(useSplitPanesStore.getState(), anchor);
+    if (split && pathOf(split.root, clicked) !== null) return;
     event.preventDefault();
     event.stopPropagation();
-    if (result === "full") {
-      toastManager.add({ type: "warning", title: SPLIT_COPY.splitFull });
+    const placement = roomBeside(split?.root ?? leaf(anchor), anchor);
+    if (placement === null || place(anchor, [clicked], placement) === 0) {
+      toastManager.add({ type: "warning", title: SPLIT_COPY.noRoom });
     }
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens ahead of the sidebar row's own click, which would navigate
@@ -467,131 +397,19 @@ function useOptionClickToSplit(anchor: ScopedThreadRef | null) {
   }, [onClick]);
 }
 
-interface PaneDropZonesProps {
-  readonly paneRef: ScopedThreadRef;
-  readonly index: number;
-  /** 1 while the thread shows alone. */
-  readonly paneCount: number;
-  readonly focused: boolean;
-}
-
-/**
- * While a sidebar thread is dragged, the whole chat above its composer takes the drop: its left or
- * right side opens the thread on that side, and in a split the middle swaps it into the pane. The
- * composer stays uncovered, so a drop there still attaches the thread as context.
- */
-function PaneDropZones(props: PaneDropZonesProps) {
-  const dragging = useThreadContextDragGhost() !== null;
-  return dragging ? <PaneDropZonesOverlay {...props} /> : null;
-}
-
-function PaneDropZonesOverlay(props: PaneDropZonesProps) {
-  const { paneRef, index, paneCount, focused } = props;
-  const inSplit = paneCount > 1;
-  const navigate = useNavigate();
-  const overlayRef = useRef<HTMLDivElement>(null);
-  const addPaneBeside = useSplitPanesStore((state) => state.addPaneBeside);
-  const replacePane = useSplitPanesStore((state) => state.replacePane);
-  // Placed from what is on screen when the drag starts, before paint: over the pane in a split,
-  // over the main area when the thread shows alone and upstream owns the container.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- positions the overlay element from the measured chat area and composer before paint
-  useLayoutEffect(() => {
-    const overlay = overlayRef.current;
-    const host = inSplit
-      ? overlay?.parentElement
-      : document.querySelector<HTMLElement>('[data-slot="sidebar-inset"]');
-    if (!overlay || !host) return;
-    const area = host.getBoundingClientRect();
-    const composer = host
-      .querySelector<HTMLElement>('[data-chat-composer-form="true"]')
-      ?.getBoundingClientRect();
-    const bottom = composer && composer.height > 0 ? composer.top - 8 : area.bottom;
-    overlay.style.left = `${inSplit ? 0 : area.left}px`;
-    overlay.style.top = `${inSplit ? 0 : area.top}px`;
-    overlay.style.width = `${area.width}px`;
-    overlay.style.height = `${Math.max(0, bottom - area.top)}px`;
-  }, [inSplit]);
-
-  const openBeside = (refs: ReadonlyArray<ThreadContextDropRef>, at: number) => {
-    let added = 0;
-    for (const dropped of refs) {
-      const result = addPaneBeside(paneRef, toThreadRef(dropped), at + added);
-      if (result === "full") break;
-      if (result === "added") added += 1;
-    }
-    if (added < refs.length) {
-      toastManager.add({ type: "warning", title: SPLIT_COPY.droppedPartial(refs.length, added) });
-    }
-  };
-  const showHere = (refs: ReadonlyArray<ThreadContextDropRef>) => {
-    const first = refs[0];
-    if (first === undefined) return;
-    if (refs.length > 1) {
-      toastManager.add({ type: "warning", title: SPLIT_COPY.showHereTakesOne(refs.length) });
-    }
-    const dropped = toThreadRef(first);
-    replacePane(paneRef, dropped);
-    // The routed thread left the split, so the route follows the pane it was in.
-    if (focused) {
-      void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(dropped) });
-    }
-  };
-  const canAdd = paneCount < MAX_SPLIT_PANES;
+/** Half of the anchor's pane: its right, or below it when it is taller than wide. Null: no room. */
+function roomBeside(root: PaneNode, anchor: ScopedThreadRef) {
+  const path = pathOf(root, anchor);
+  const area = document
+    .querySelector<HTMLElement>("[data-split-grid], [data-slot='sidebar-inset']")
+    ?.getBoundingClientRect();
+  if (path === null || area === undefined || leavesOf(root).length >= MAX_SPLIT_PANES) return null;
+  const fitted = fitTree(root, area);
+  const rect = treeGeometry(fitted).panes.get(scopedThreadKey(anchor))!;
+  const tall = rect.h * area.height > rect.w * area.width;
   return (
-    <div
-      ref={overlayRef}
-      data-split-drop-zones
-      className={cn("z-50 flex gap-1 p-1", inSplit ? "absolute" : "fixed")}
-    >
-      {canAdd ? (
-        <DropZone
-          paneRef={paneRef}
-          zone="left"
-          label={SPLIT_COPY.dropLeft}
-          onDrop={(refs) => openBeside(refs, index)}
-        />
-      ) : null}
-      {inSplit ? (
-        <DropZone paneRef={paneRef} zone="here" label={SPLIT_COPY.showHere} onDrop={showHere} />
-      ) : null}
-      {canAdd ? (
-        <DropZone
-          paneRef={paneRef}
-          zone="right"
-          label={SPLIT_COPY.dropRight}
-          onDrop={(refs) => openBeside(refs, index + 1)}
-        />
-      ) : null}
-    </div>
+    (tall ? (["bottom", "right"] as const) : (["right", "bottom"] as const))
+      .map((side) => ({ mode: "half", path, side }) as const)
+      .find((placement) => previewPlacement(fitted, placement, area) !== null) ?? null
   );
-}
-
-function DropZone(props: {
-  readonly paneRef: ScopedThreadRef;
-  readonly zone: "left" | "here" | "right";
-  readonly label: string;
-  readonly onDrop: (refs: ReadonlyArray<ThreadContextDropRef>) => void;
-}) {
-  const { paneRef, zone, label, onDrop } = props;
-  const ref = useRef<HTMLDivElement>(null);
-  useThreadContextDrop(
-    ref,
-    paneRef.environmentId,
-    `split-${zone}:${scopedThreadKey(paneRef)}`,
-    onDrop,
-  );
-  return (
-    <div
-      ref={ref}
-      {...threadContextDropTargetProps()}
-      data-split-drop-zone={zone}
-      className="flex min-w-0 flex-1 items-center justify-center rounded-lg border-2 border-dashed border-primary/30 bg-primary/5 p-1 text-center text-xs font-medium text-primary data-[thread-context-over=true]:border-primary data-[thread-context-over=true]:bg-primary/20"
-    >
-      {label}
-    </div>
-  );
-}
-
-function toThreadRef(ref: ThreadContextDropRef): ScopedThreadRef {
-  return { environmentId: ref.environmentId, threadId: ref.threadId };
 }

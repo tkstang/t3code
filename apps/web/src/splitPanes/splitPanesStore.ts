@@ -6,21 +6,21 @@ import { createJSONStorage, persist } from "zustand/middleware";
 import { resolveStorage } from "../lib/storage";
 import { randomUUID } from "../lib/utils";
 import {
-  addPaneBeside,
   dissolveSplit,
   EMPTY_SPLIT_PANES_STATE,
   findSplitForThread,
   reconcileSplits,
   routeSurvivor,
   type PaneLifecycleVerdict,
+  placeThreads,
   removeThreadFromSplits,
   replacePane,
   sanitizeSplitPanesState,
-  setSplitRatios,
+  setSplitRoot,
   splitKeepsRoute,
-  type AddPaneResult,
   type SplitPanesState,
 } from "./splitPanes.logic";
+import type { PaneNode, Placement } from "./splitTree";
 
 /** Where the route goes after its pane left the split: the thread it was showing, and the survivor. */
 export interface RouteForward {
@@ -37,14 +37,15 @@ interface SplitPanesStore extends SplitPanesState {
    */
   reconcile: (ref: ScopedThreadRef, verdict: PaneLifecycleVerdict, routed: boolean) => void;
   clearRouteForward: () => void;
-  addPaneBeside: (
+  /** Opens the dropped threads around `anchor`, and returns how many got a pane there. */
+  place: (
     anchor: ScopedThreadRef,
-    dropped: ScopedThreadRef,
-    position?: number,
-  ) => AddPaneResult["kind"];
+    dropped: ReadonlyArray<ScopedThreadRef>,
+    placement: Placement,
+  ) => number;
   replacePane: (target: ScopedThreadRef, dropped: ScopedThreadRef) => void;
   removeThread: (ref: ScopedThreadRef) => void;
-  setRatios: (splitId: string, ratios: ReadonlyArray<number>) => void;
+  setRoot: (splitId: string, root: PaneNode) => void;
   dissolve: (splitId: string) => void;
 }
 
@@ -70,15 +71,14 @@ export const useSplitPanesStore = create<SplitPanesStore>()(
       clearRouteForward: () => {
         if (get().routeForward !== null) set({ routeForward: null });
       },
-      addPaneBeside: (anchor, dropped, position) => {
-        const result = addPaneBeside(get(), anchor, dropped, randomUUID, position);
-        if (result.kind === "added") set({ splits: result.state.splits });
-        return result.kind;
+      place: (anchor, dropped, placement) => {
+        const { state, placed } = placeThreads(get(), anchor, dropped, placement, randomUUID);
+        if (placed > 0) set({ splits: state.splits });
+        return placed;
       },
       replacePane: (target, dropped) => set({ splits: replacePane(get(), target, dropped).splits }),
       removeThread: (ref) => set({ splits: removeThreadFromSplits(get(), ref).splits }),
-      setRatios: (splitId, ratios) =>
-        set({ splits: setSplitRatios(get(), splitId, ratios).splits }),
+      setRoot: (splitId, root) => set({ splits: setSplitRoot(get(), splitId, root).splits }),
       dissolve: (splitId) => set({ splits: dissolveSplit(get(), splitId).splits }),
     }),
     {
