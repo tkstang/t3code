@@ -22,6 +22,7 @@ import {
   type DropHit,
   leavesOf,
   type PaneNode,
+  pathOf,
   type PxRect,
   resolveDrop,
   sideAxis,
@@ -43,6 +44,8 @@ type Hit =
 interface OverlayProps {
   /** The saved split, or the one thread on screen as a lone leaf. */
   readonly root: PaneNode;
+  /** The whole split while `root` is one pane of it, expanded. A drop then brings the grid back. */
+  readonly expandedIn: PaneNode | null;
   readonly routeRef: ScopedThreadRef;
 }
 
@@ -133,7 +136,7 @@ function dropLabel(drop: DropHit): string {
 }
 
 function ActiveOverlay(props: OverlayProps & { readonly ghost: ThreadContextDragGhost }) {
-  const { root, routeRef, ghost } = props;
+  const { root, expandedIn, routeRef, ghost } = props;
   const navigate = useNavigate();
   const overlayRef = useRef<HTMLDivElement>(null);
   const [hit, setHit] = useState<Hit | null>(null);
@@ -176,7 +179,10 @@ function ActiveOverlay(props: OverlayProps & { readonly ghost: ThreadContextDrag
     }
     const dropped = refs.map(toThreadRef);
     if (hit.drop.kind === "place") {
-      const placed = place(hit.paneRef, dropped, hit.drop.placement);
+      const path = expandedIn === null ? null : pathOf(expandedIn, hit.paneRef);
+      const placement = path === null ? hit.drop.placement : { ...hit.drop.placement, path };
+      const placed = place(hit.paneRef, dropped, placement);
+      if (placed === 0) toastManager.add({ type: "warning", title: SPLIT_COPY.noRoom });
       if (placed > 0 && placed < dropped.length) {
         toastManager.add({
           type: "warning",

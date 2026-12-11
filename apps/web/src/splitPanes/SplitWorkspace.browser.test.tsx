@@ -87,7 +87,7 @@ it("a saved split follows the route, keeps composers apart and gives other threa
   // Typing in B's composer drafts into B only.
   const editorB = embeddedPane(b.id)!.querySelector<HTMLElement>('[data-testid="composer-editor"]');
   expect(editorB).not.toBeNull();
-  await userEvent.click(editorB!);
+  editorB!.focus();
   await cdp().send("Input.insertText", { text: "only for b" });
   await vi.waitFor(() => expect(readComposerDraftPrompt(refB)).toContain("only for b"));
   expect(readComposerDraftPrompt(refA) ?? "").not.toContain("only for b");
@@ -124,7 +124,8 @@ const editorIn = (threadId: string) =>
 async function typeInto(threadId: string, text: string) {
   const editor = editorIn(threadId);
   expect(editor).not.toBeNull();
-  await userEvent.click(editor!);
+  // Focused as the keyboard would: a click would also make this the routed pane.
+  editor!.focus();
   await cdp().send("Input.insertText", { text });
 }
 
@@ -152,7 +153,7 @@ async function openSplit(
     router,
     [Symbol.asyncDispose]: async () => {
       await app[Symbol.asyncDispose]();
-      useSplitPanesStore.setState({ splits: [], routeForward: null });
+      useSplitPanesStore.setState({ splits: [], routeForward: null, expandedKey: null });
       environment[Symbol.dispose]();
     },
   };
@@ -193,7 +194,7 @@ it("closing the command palette opened in a secondary pane gives focus back to t
   const refs = [a, b].map((thread) => scopeThreadRef(ENVIRONMENT_ID, thread.id));
   await using _app = await openSplit([a, b], rowOf(refs), refs[0]!);
   await expect.element(page.getByText(`Answer 0 for ${b.id}.`)).toBeVisible();
-  await userEvent.click(editorIn(b.id)!);
+  editorIn(b.id)!.focus();
   expect(document.activeElement?.closest(`[data-side-chat-pane="${b.id}"]`)).not.toBeNull();
 
   // What the palette shortcut does; the test app does not bind the palette's keys.
@@ -427,6 +428,189 @@ it("a resize saves only its own row or column, and not onto a split that changed
   expect(savedWeights()).toEqual([0.5, 0.5]);
 });
 
+const routedId = (app: { readonly router: ReturnType<typeof getRouter> }) =>
+  app.router.history.location.pathname.split("/").at(-1);
+const slotOf = (ref: ScopedThreadRef) =>
+  document.querySelector<HTMLElement>(`[data-split-slot="${scopedThreadKey(ref)}"]`)!;
+const click = async (at: Point) => {
+  await press(at);
+  await release(at);
+};
+const paneButton = (pane: ParentNode, label: string) =>
+  pane.querySelector<HTMLElement>(`button[aria-label="${label}"]`);
+
+it("a click in a pane focuses it and keeps both scroll positions; a control or a selection does not", async () => {
+  const a = threadWithHistory("thread-click-a", 12);
+  const b = threadWithHistory("thread-click-b", 12);
+  const refs = [a, b].map((thread) => scopeThreadRef(ENVIRONMENT_ID, thread.id));
+  const [refA, refB] = [refs[0]!, refs[1]!];
+  using _style = useAppCss();
+  await using app = await openSplit([a, b], rowOf(refs), refA);
+  await expect.element(page.getByText(`Answer 11 for ${b.id}.`)).toBeVisible();
+  await expect.element(page.getByText(`Answer 11 for ${a.id}.`)).toBeVisible();
+  const answer = (ref: ScopedThreadRef, n: number) =>
+    [...slotOf(ref).querySelectorAll("p")].find(
+      (node) => node.textContent === `Answer ${n} for ${ref.threadId}.`,
+    );
+  const tops = () =>
+    refs.map((ref) => Math.round(answer(ref, 8)?.getBoundingClientRect().top ?? -1));
+  for (const ref of refs) {
+    const box = paneBox(ref);
+    await cdp().send("Input.dispatchMouseEvent", {
+      type: "mouseWheel",
+      x: box.left + box.width / 2,
+      y: 400,
+      deltaX: 0,
+      deltaY: -900,
+    });
+  }
+  let last: number[] = [];
+  await vi.waitFor(
+    () => {
+      const previous = last;
+      last = tops();
+      expect(last.every((top) => top > 0)).toBe(true);
+      expect(last).toEqual(previous);
+    },
+    { interval: 150, timeout: 5000 },
+  );
+  const before = last;
+
+  // Selecting text in the other pane, or pressing one of its controls, leaves the focus.
+  const words = answer(refB, 8)!.getBoundingClientRect();
+  await press({ x: words.left + 2, y: words.top + words.height / 2 });
+  await move({ x: words.left + 90, y: words.top + words.height / 2 }, true);
+  await release({ x: words.left + 90, y: words.top + words.height / 2 });
+  expect(window.getSelection()?.toString()).not.toBe("");
+  expect(routedId(app)).toBe(a.id);
+  window.getSelection()?.removeAllRanges();
+  const control = slotOf(refB).querySelector('[data-chat-composer-form="true"] button')!;
+  await click(centerOf(control));
+  expect(routedId(app)).toBe(a.id);
+  await userEvent.keyboard("{Escape}");
+
+  // Empty space under an answer.
+  await click({ x: words.left + 200, y: words.bottom + 6 });
+  await vi.waitFor(() => expect(routedId(app)).toBe(b.id));
+  await vi.waitFor(() => expect(tops()).toEqual(before));
+  expect(slotOf(refB).contains(document.activeElement)).toBe(true);
+});
+
+it("a click in another pane's composer puts the caret there, and typing goes on in its draft", async () => {
+  const a = threadWithHistory("thread-caret-a", 1);
+  const b = threadWithHistory("thread-caret-b", 1);
+  const refs = [a, b].map((thread) => scopeThreadRef(ENVIRONMENT_ID, thread.id));
+  const refB = refs[1]!;
+  using _style = useAppCss();
+  await using app = await openSplit([a, b], rowOf(refs), refs[0]!);
+  await expect.element(page.getByText(`Answer 0 for ${b.id}.`)).toBeVisible();
+  await typeInto(b.id, "start end");
+  await vi.waitFor(() => expect(readComposerDraftPrompt(refB)).toContain("start end"));
+
+  const text = document.createTreeWalker(editorIn(b.id)!, NodeFilter.SHOW_TEXT).nextNode() as Text;
+  const range = document.createRange();
+  range.setStart(text, 5);
+  range.collapse(true);
+  const at = range.getBoundingClientRect();
+  await click({ x: at.left, y: at.top + at.height / 2 });
+  await vi.waitFor(() => expect(routedId(app)).toBe(b.id));
+  await vi.waitFor(() => {
+    const selection = window.getSelection();
+    expect(slotOf(refB).contains(selection?.anchorNode ?? null)).toBe(true);
+    expect(selection?.anchorOffset).toBe(5);
+  });
+  await cdp().send("Input.insertText", { text: "ed" });
+  await vi.waitFor(() => expect(readComposerDraftPrompt(refB)).toContain("started end"));
+});
+
+it("a pane expands over the grid and goes back to it, or closes the other panes", async () => {
+  const threads = ["a", "b", "c"].map((name) => threadWithHistory(`thread-expand-${name}`, 1));
+  const refs = threads.map((thread) => scopeThreadRef(ENVIRONMENT_ID, thread.id));
+  const [refA, refB, refC] = [refs[0]!, refs[1]!, refs[2]!];
+  using _style = useAppCss();
+  await using app = await openSplit(
+    threads,
+    branch("row", [leaf(refA), branch("column", [leaf(refB), leaf(refC)])]),
+    refA,
+  );
+  await expect.element(page.getByText(`Answer 0 for ${refB.threadId}.`)).toBeVisible();
+  const atRest = [refA, refB, refC].map((ref) => paneBox(ref).toJSON());
+  const alone = () => expect(document.querySelector("[data-split-grid]")).toBeNull();
+  const showsGrid = () => expect(document.querySelector("[data-split-grid]")).not.toBeNull();
+
+  // Another pane: it takes the route and the whole area, and the layout stays saved.
+  await userEvent.click(paneButton(slotOf(refB), "Expand pane")!);
+  await vi.waitFor(alone);
+  expect(routedId(app)).toBe(refB.threadId);
+  expect(layout()).toBe("a | (b / c)");
+  const editor = document.querySelector('[data-testid="composer-editor"]')!;
+
+  await userEvent.click(paneButton(document, "Back to grid")!);
+  await vi.waitFor(showsGrid);
+  await vi.waitFor(() =>
+    expect([refA, refB, refC].map((ref) => paneBox(ref).toJSON())).toEqual(atRest),
+  );
+  expect(editor.isConnected).toBe(true);
+  expect(slotOf(refB).contains(editor)).toBe(true);
+
+  // Opening another of its threads shows the grid, and coming back does not expand again.
+  await userEvent.click(paneButton(slotOf(refB), "Expand pane")!);
+  await vi.waitFor(alone);
+  await userEvent.click(sidebarRow(refC)!);
+  await vi.waitFor(showsGrid);
+  await userEvent.click(sidebarRow(refB)!);
+  await vi.waitFor(() => expect(routedId(app)).toBe(refB.threadId));
+  showsGrid();
+
+  // Closing the focused pane goes on to another one.
+  await userEvent.click(paneButton(slotOf(refB), "Close pane")!);
+  await vi.waitFor(() => expect(layout()).toBe("a | c"));
+  await vi.waitFor(() => expect(routedId(app)).toBe(refC.threadId));
+
+  await userEvent.click(paneButton(slotOf(refC), "Expand pane")!);
+  await vi.waitFor(alone);
+  await userEvent.click(paneButton(document, "Close other panes")!);
+  await vi.waitFor(() => expect(paneButton(document, "Close other panes")).toBeNull());
+  expect(layout()).toBe("none");
+  expect(routedId(app)).toBe(refC.threadId);
+  alone();
+});
+
+it("a thread dropped on an expanded pane lands beside it in the grid", async () => {
+  const threads = ["a", "b", "c"].map((name) => threadWithHistory(`thread-exdrop-${name}`, 1));
+  const refs = threads.map((thread) => scopeThreadRef(ENVIRONMENT_ID, thread.id));
+  const [refA, refB, refC] = [refs[0]!, refs[1]!, refs[2]!];
+  using _style = useAppCss();
+  await using _app = await openSplit(threads, rowOf([refA, refB]), refB);
+  await userEvent.click(paneButton(slotOf(refB), "Expand pane")!);
+  await vi.waitFor(() => expect(document.querySelector("[data-split-grid]")).toBeNull());
+  const main = document.querySelector('[data-slot="sidebar-inset"]')!.getBoundingClientRect();
+  await dragRow(refC, () => ({ x: main.left + main.width / 2, y: 120 }), "Split up");
+  await vi.waitFor(() => expect(layout()).toBe("a | (c / b)"));
+  expect(document.querySelector("[data-split-grid]")).not.toBeNull();
+});
+
+it("in a grid the details card stays away until its button opens it; expanded, it is back", async () => {
+  const a = threadWithHistory("thread-card-a", 1);
+  const b = threadWithHistory("thread-card-b", 1);
+  const refs = [a, b].map((thread) => scopeThreadRef(ENVIRONMENT_ID, thread.id));
+  using _style = useAppCss();
+  await using _app = await openSplit([a, b], rowOf(refs), refs[0]!, [2400, 1000]);
+  await expect.element(page.getByText(`Answer 0 for ${b.id}.`)).toBeVisible();
+  const card = () => document.querySelector("[data-thread-details-card]");
+  const toggle = () => paneButton(slotOf(refs[0]!), "Toggle thread details panel")!;
+  expect(card()).toBeNull();
+  await userEvent.click(toggle());
+  await vi.waitFor(() => expect(card()).not.toBeNull());
+  await userEvent.click(toggle());
+  await vi.waitFor(() => expect(card()).toBeNull());
+
+  await userEvent.click(paneButton(slotOf(refs[0]!), "Expand pane")!);
+  await vi.waitFor(() => expect(card()).not.toBeNull());
+  await userEvent.click(paneButton(document, "Back to grid")!);
+  await vi.waitFor(() => expect(card()).toBeNull());
+});
+
 it("a right-panel shortcut pressed in a secondary pane focuses that pane and acts on its thread", async () => {
   const a = threadWithHistory("thread-keys-a", 1);
   const b = threadWithHistory("thread-keys-b", 1);
@@ -438,7 +622,7 @@ it("a right-panel shortcut pressed in a secondary pane focuses that pane and act
     useRightPanelStore.getState().byThreadKey[scopedThreadKey(ref)]?.isOpen === true;
   const openBefore = isOpen(refs[0]!);
 
-  await userEvent.click(editorIn(b.id)!);
+  editorIn(b.id)!.focus();
   pressOn(editorIn(b.id)!, { key: "b", code: "KeyB", altKey: true, ...mod() });
 
   await vi.waitFor(() =>
@@ -464,7 +648,7 @@ it("a route-owned shortcut bound only in editable focus still runs after its pan
     useRightPanelStore.getState().byThreadKey[scopedThreadKey(ref)]?.isOpen === true;
   expect(isOpen(refs[1]!)).toBe(false);
 
-  await userEvent.click(editorIn(b.id)!);
+  editorIn(b.id)!.focus();
   pressOn(editorIn(b.id)!, { key: "b", code: "KeyB", altKey: true, ...mod() });
 
   await vi.waitFor(() =>
