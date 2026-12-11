@@ -185,6 +185,23 @@ describe("partitionThreadList with a Needs Input section", () => {
     expect(result.pinned).toEqual(["member", "loose"]);
   });
 
+  it("lists waiting threads flat by latest send, not gathered by group", () => {
+    const crew = { id: "crew", name: "Crew" };
+    const sentAt = (time: string) => ({
+      latestUserAuthoredMessageAt: `2026-06-01T${time}:00.000Z`,
+    });
+    const list = [
+      thread("crewOld", { group: crew, ...sentAt("09:00") }),
+      thread("solo", sentAt("10:00")),
+      thread("crewNew", { group: crew, ...sentAt("11:00") }),
+    ];
+    expect(sections(list, ["crewOld", "solo", "crewNew"]).needsInput).toEqual([
+      "crewNew",
+      "solo",
+      "crewOld",
+    ]);
+  });
+
   it("is off unless enabled", () => {
     const result = partitionThreadList({
       threads,

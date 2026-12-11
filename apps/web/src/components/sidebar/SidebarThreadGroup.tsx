@@ -101,6 +101,8 @@ function sidebarOutlines(
     return projects.get(key) ?? key;
   };
   for (const [section, threads] of sections) {
+    // Needs Input lists flat rows, each with its own project icon, under no group heading.
+    if (section === "needsInput") continue;
     for (const [groupId, members] of threadGroups(threads)) {
       const keys = members.map((t) => scopedThreadKey(scopeThreadRef(t.environmentId, t.id)));
       const id = `group:${section}:${groupId}`;
