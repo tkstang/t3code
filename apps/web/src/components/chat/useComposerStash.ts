@@ -80,7 +80,11 @@ import { useOwnerWindow } from "../../lib/ownerWindow";
 import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
 import { isInsideRestingComposerControlScope } from "./composerEventScope";
 import { isEditableFocused } from "../../lib/editableFocus";
-import { isSideChatCommandTarget, isSideChatShortcutTarget } from "./useChatShortcuts";
+import {
+  isSideChatCommandTarget,
+  isSideChatShortcutTarget,
+  sideChatShortcutOwner,
+} from "./useChatShortcuts";
 import { useStableCallback } from "../../hooks/useStableCallback";
 
 const OPEN_MODAL_DIALOG_SELECTOR =
@@ -116,6 +120,8 @@ export function useComposerStash(input: {
   readonly attachmentTargetKey: string;
   readonly isComposerDraftTargetOpen: (targetKey: string) => boolean;
   readonly composerEditorRef: RefObject<ComposerPromptEditorHandle | null>;
+  /** Locates this composer's side chat pane, so several embedded composers each claim their own keys. */
+  readonly composerFormRef?: RefObject<HTMLElement | null>;
   readonly isRevertingCheckpoint: () => boolean;
   readonly pendingThreadImportsRef: RefObject<Map<string, number>>;
   readonly setComposerCursor: Dispatch<SetStateAction<number>>;
@@ -157,6 +163,7 @@ export function useComposerStash(input: {
     attachmentTargetKey,
     isComposerDraftTargetOpen,
     composerEditorRef,
+    composerFormRef,
     isRevertingCheckpoint,
     pendingThreadImportsRef,
     setComposerCursor,
@@ -946,10 +953,15 @@ export function useComposerStash(input: {
         view,
         context: readShortcutContext,
         // A side chat's composer claims the keys pressed in its pane or its popups; the main one takes the rest.
-        when: (event) => isSideChatShortcutTarget(event.target) === embedded,
+        when: (event) => {
+          if (!embedded) return !isSideChatShortcutTarget(event.target);
+          const owner = sideChatShortcutOwner(event.target);
+          const ownPane = composerFormRef?.current?.closest("[data-side-chat-pane]");
+          return owner !== null && (ownPane == null || owner === ownPane);
+        },
       },
     );
-  }, [embedded, hiddenThread, handleStashShortcut, readShortcutContext, view]);
+  }, [composerFormRef, embedded, hiddenThread, handleStashShortcut, readShortcutContext, view]);
 
   return {
     stashQueue,
