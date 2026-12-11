@@ -2480,9 +2480,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     connectedEnvironmentIds.map((environmentId) => ({ environmentId })),
     AuthOrchestrationOperateScope,
   );
+  // Members inside a closed shelf have no rendered row but still move with their group.
   const reorderableKeys = new Set(
     [...draggableThreadKeys].filter((key) => {
-      const thread = threadByKey.get(key);
+      const thread = threadByKey.get(key) ?? listedThreadByKey.get(key);
       return thread && operableEnvironments.has(thread.environmentId);
     }),
   );
@@ -2631,7 +2632,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (
       !checkThreadOperations(
         [activeKey, ...assignments.map(({ id }) => id)].flatMap((key) => {
-          const thread = threadByKey.get(key);
+          const thread = threadByKey.get(key) ?? listedThreadByKey.get(key);
           return thread ? [thread] : [];
         }),
       )
