@@ -303,4 +303,26 @@ describe("hideSidebarInboxRows", () => {
     // out-of-scope-run is hidden but not in this partition; mine is hidden by a Space, not counted.
     expect(result.hiddenInboxCount).toBe(3);
   });
+
+  it("also filters a Needs Input section when the partition has one", () => {
+    const withNeedsInput = {
+      ...partition,
+      needsInputThreads: [r("human-approval"), r("run-question")],
+    };
+    const hiding = new Set(["human-approval"]);
+    const result = hideSidebarInboxRows(
+      withNeedsInput,
+      { hiddenKeys: hiding, automationKeys: new Set<string>() },
+      (row: Row) => row.key,
+    );
+    expect(result.needsInputThreads?.map((row) => row.key)).toEqual(["run-question"]);
+    expect(
+      "needsInputThreads" in
+        hideSidebarInboxRows(
+          partition,
+          { hiddenKeys: hiding, automationKeys: hiding },
+          (row: Row) => row.key,
+        ),
+    ).toBe(false);
+  });
 });
