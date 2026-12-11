@@ -6,6 +6,7 @@ import { Columns2Icon, Maximize2Icon, XIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import ChatView from "../components/ChatView";
+import { startPaletteThreadDrag } from "../components/CommandPalette.drag";
 import { BackgroundThreadContext, HiddenThreadContext } from "../components/chat/backgroundThread";
 import { PoppedOutThreadState } from "../components/ThreadPopoutHost";
 import { Button } from "../components/ui/button";
@@ -19,6 +20,8 @@ import { useEnvironmentShellStatus } from "../state/shell";
 import { environmentThreadShells } from "../state/threads";
 import { useThreadPopout } from "../threadPopoutStore";
 import { isThreadRouteSnapshotAuthoritative } from "../threadRoutes";
+import { cn } from "../lib/utils";
+import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "../workspaceTitlebar";
 import { SPLIT_COPY } from "./copy";
 import { usePaneLifecycle } from "./SplitLifecycle";
 
@@ -86,11 +89,20 @@ export function SplitSecondaryPane(props: {
   if (verdict !== null) return null;
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-split-pane={key}>
-      <div className="drag-region flex h-[var(--workspace-topbar-height)] shrink-0 items-center gap-1 border-b border-border pr-1 pl-3">
+      <div
+        className={cn(
+          "drag-region flex h-[var(--workspace-topbar-height)] shrink-0 items-center gap-1 border-b border-border pr-1 pl-3",
+          COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
+        )}
+      >
         <button
           type="button"
-          className="min-w-0 flex-1 truncate text-left text-sm font-medium text-muted-foreground hover:text-foreground [-webkit-app-region:no-drag]"
+          className="min-w-0 flex-1 touch-none truncate text-left text-sm font-medium text-muted-foreground hover:text-foreground [-webkit-app-region:no-drag]"
           onClick={onFocus}
+          // The same drag as a sidebar thread's, so the split's drop layer moves this pane.
+          onPointerDown={(event) => {
+            startPaletteThreadDrag(event.nativeEvent, threadRef, shell?.title ?? SPLIT_COPY.thread);
+          }}
         >
           {shell?.title ?? SPLIT_COPY.thread}
         </button>
