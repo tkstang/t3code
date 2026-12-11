@@ -45,7 +45,8 @@ interface SplitPanesStore extends SplitPanesState {
   ) => number;
   replacePane: (target: ScopedThreadRef, dropped: ScopedThreadRef) => void;
   removeThread: (ref: ScopedThreadRef) => void;
-  setRoot: (splitId: string, root: PaneNode) => void;
+  /** Saves a resize of `from`; ignored once the split no longer has that layout. */
+  setRoot: (splitId: string, from: PaneNode, root: PaneNode) => void;
   dissolve: (splitId: string) => void;
 }
 
@@ -78,7 +79,8 @@ export const useSplitPanesStore = create<SplitPanesStore>()(
       },
       replacePane: (target, dropped) => set({ splits: replacePane(get(), target, dropped).splits }),
       removeThread: (ref) => set({ splits: removeThreadFromSplits(get(), ref).splits }),
-      setRoot: (splitId, root) => set({ splits: setSplitRoot(get(), splitId, root).splits }),
+      setRoot: (splitId, from, root) =>
+        set({ splits: setSplitRoot(get(), splitId, from, root).splits }),
       dissolve: (splitId) => set({ splits: dissolveSplit(get(), splitId).splits }),
     }),
     {

@@ -14,6 +14,7 @@ import {
   replacePane,
   routeSurvivor,
   sanitizeSplitPanesState,
+  setSplitRoot,
   splitKeepsRoute,
   type SplitPanesState,
 } from "./splitPanes.logic";
@@ -87,6 +88,25 @@ describe("saved splits", () => {
     });
     // B is already in the first split, which leaves the second with one pane.
     expect(state.splits).toEqual([{ id: "x", root: row([a, b], [0.75, 0.25]) }]);
+  });
+
+  it("keeps a valid split whose thread a discarded entry also names, and any finite weights", () => {
+    const state = sanitizeSplitPanesState({
+      splits: [
+        { id: "lone", panes: [a] },
+        { id: "kept", panes: [a, b], ratios: [Number.MAX_VALUE, Number.MAX_VALUE] },
+      ],
+    });
+    expect(state.splits).toEqual([{ id: "kept", root: row([a, b]) }]);
+  });
+
+  it("saves a resize only onto the layout it resized", () => {
+    const from = row([a, b, c]);
+    const resized = row([a, b, c], [0.5, 0.25, 0.25]);
+    const state: SplitPanesState = { splits: [{ id: "s", root: from }] };
+    expect(setSplitRoot(state, "s", from, resized).splits[0]!.root).toBe(resized);
+    const later = removeThreadFromSplits(state, c);
+    expect(panesOf(setSplitRoot(later, "s", from, resized).splits[0]!)).toEqual([a, b]);
   });
 
   it("reads back a grid as saved, and drops what is malformed inside one", () => {
