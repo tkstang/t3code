@@ -32,6 +32,12 @@ interface SplitPanesStore extends SplitPanesState {
   /** Not persisted: set when the routed pane departs, so the route follows its survivor. */
   readonly routeForward: RouteForward | null;
   /**
+   * Not persisted: the pane shown alone over its split, which stays saved. It counts while its
+   * thread is the routed one, and ends when another pane of the split takes the route.
+   */
+  readonly expandedKey: string | null;
+  setExpanded: (ref: ScopedThreadRef | null) => void;
+  /**
    * Applies one pane's lifecycle verdict. When that pane is the routed one, also records where the
    * route goes next, in the same write, so no render sees the route outside the split.
    */
@@ -47,6 +53,7 @@ interface SplitPanesStore extends SplitPanesState {
   removeThread: (ref: ScopedThreadRef) => void;
   /** Saves a resize of `from`; ignored once the split no longer has that layout. */
   setRoot: (splitId: string, from: PaneNode, root: PaneNode) => void;
+  /** Closes the split, which leaves the routed thread on its own. */
   dissolve: (splitId: string) => void;
 }
 
@@ -56,6 +63,11 @@ export const useSplitPanesStore = create<SplitPanesStore>()(
     (set, get) => ({
       ...EMPTY_SPLIT_PANES_STATE,
       routeForward: null,
+      expandedKey: null,
+      setExpanded: (ref) => {
+        const expandedKey = ref === null ? null : scopedThreadKey(ref);
+        if (get().expandedKey !== expandedKey) set({ expandedKey });
+      },
       reconcile: (ref, verdict, routed) => {
         const state = get();
         const key = scopedThreadKey(ref);
@@ -74,14 +86,16 @@ export const useSplitPanesStore = create<SplitPanesStore>()(
       },
       place: (anchor, dropped, placement) => {
         const { state, placed } = placeThreads(get(), anchor, dropped, placement, randomUUID);
-        if (placed > 0) set({ splits: state.splits });
+        // Back to the grid, where the new panes are.
+        if (placed > 0) set({ splits: state.splits, expandedKey: null });
         return placed;
       },
       replacePane: (target, dropped) => set({ splits: replacePane(get(), target, dropped).splits }),
       removeThread: (ref) => set({ splits: removeThreadFromSplits(get(), ref).splits }),
       setRoot: (splitId, from, root) =>
         set({ splits: setSplitRoot(get(), splitId, from, root).splits }),
-      dissolve: (splitId) => set({ splits: dissolveSplit(get(), splitId).splits }),
+      dissolve: (splitId) =>
+        set({ splits: dissolveSplit(get(), splitId).splits, expandedKey: null }),
     }),
     {
       name: "t3code-fork:split-panes:v1",

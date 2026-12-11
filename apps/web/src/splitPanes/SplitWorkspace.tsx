@@ -11,6 +11,7 @@ import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { pinShortcutCommand } from "../keybindings";
 import { observeResize } from "../lib/observeResize";
+import { cn } from "../lib/utils";
 import { registerCommands } from "../shortcuts/dispatcher";
 import { readThreadShell, useQuietThreadShell } from "../state/entities";
 import { buildThreadRouteParams, type ThreadRouteTarget } from "../threadRoutes";
@@ -23,6 +24,7 @@ import {
 } from "./splitPanes.logic";
 import { SplitDivider } from "./SplitDivider";
 import { SplitDropOverlay } from "./SplitDropOverlay";
+import { SplitPaneControls } from "./SplitPaneControls";
 import { SplitSecondaryPane } from "./SplitSecondaryPane";
 import { SplitLifecycleReconciler, usePaneLifecycle } from "./SplitLifecycle";
 import { SPLIT_COPY } from "./copy";
@@ -150,6 +152,14 @@ function paneStyle(rect: FracRect): CSSProperties {
 const PANE_CLASS =
   "absolute flex min-h-0 min-w-0 flex-col overflow-hidden border-border [contain:layout] data-[split-inner-x=true]:border-l data-[split-inner-y=true]:border-t data-[split-inner-y=true]:[&_.drag-region]:[-webkit-app-region:initial]! [&>[data-slot=sidebar-inset]]:h-full!";
 
+// Makes room for the split's controls at the end of upstream's header, or of its right panel's tabs.
+const PANE_CONTROLS_CLASS =
+  "[--split-controls-right:var(--workspace-controls-right)] [&>[data-slot=sidebar-inset]]:[--workspace-controls-right:calc(var(--split-controls-right)+3.5rem)] [&_[data-chat-header]]:pr-17! [&_[data-right-panel-tabbar]]:pr-42!";
+// In a grid the details card never fits: it would move between panes with the focus and reflow
+// each chat. Upstream then opens it from its header button, as in any narrow chat.
+const NO_DETAILS_CARD_CLASS =
+  "[&_[data-chat-canvas]>[aria-hidden]]:[--thread-details-panel-width:200vw]";
+
 /**
  * The routed thread alone, or with the other panes of its split around it. Both are one element
  * tree, whose wrappers have no box of their own while the thread is alone, so a split that opens or
@@ -163,15 +173,27 @@ function SplitWorkspace(props: {
   readonly droppable: boolean;
 }) {
   const { split, routeRef, target, background, droppable } = props;
+  const routeKey = routeRef === null ? null : scopedThreadKey(routeRef);
+  const expandedKey = useSplitPanesStore((state) => state.expandedKey);
+  const setExpanded = useSplitPanesStore((state) => state.setExpanded);
+  const dissolve = useSplitPanesStore((state) => state.dissolve);
+  const expanded = split !== null && expandedKey === routeKey;
+  // The split that is drawn: an expanded pane looks as it does alone, plus the way back.
+  const grid = expanded ? null : split;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ends the expansion once the route shows the grid from another of its panes, so a click back does not expand again
+  useEffect(() => {
+    if (grid === null || expandedKey === null) return;
+    if (panesOf(grid).some((pane) => scopedThreadKey(pane) === expandedKey)) setExpanded(null);
+  }, [expandedKey, grid, setExpanded]);
   const navigate = useNavigate();
   const removeThread = useSplitPanesStore((state) => state.removeThread);
-  const dissolve = useSplitPanesStore((state) => state.dissolve);
+  const reconcile = useSplitPanesStore((state) => state.reconcile);
   const setRoot = useSplitPanesStore((state) => state.setRoot);
   const focusPane = useStableCallback((ref: ScopedThreadRef) =>
     navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) }),
   );
-  useRouteOwnedShortcuts(focusPane, split === null || background);
-  const [areaRef, area] = useAreaSize(split !== null);
+  useRouteOwnedShortcuts(focusPane, grid === null || background);
+  const [areaRef, area] = useAreaSize(grid !== null);
   // A divider drag draws from this draft and writes the store once, on release.
   const [draft, setDraft] = useState<{ readonly from: PaneNode; readonly root: PaneNode } | null>(
     null,
@@ -180,26 +202,25 @@ function SplitWorkspace(props: {
   // deleted or moved never reaches upstream's missing-thread handling (which navigates home): the
   // route moves to the surviving pane instead, and the lifecycle reconciler updates the split.
   const { verdict } = usePaneLifecycle(split === null ? null : routeRef);
-  const routeKey = routeRef === null ? null : scopedThreadKey(routeRef);
   const survivor =
     split === null || routeRef === null || routeKey === null || verdict === null
       ? null
       : routeSurvivor(split, routeRef, new Map([[routeKey, verdict]]));
 
   const saved =
-    split === null ? null : draft !== null && draft.from === split.root ? draft.root : split.root;
+    grid === null ? null : draft !== null && draft.from === grid.root ? draft.root : grid.root;
   const size = saved === null || area === null ? null : gridSize(saved, area);
   // Drawn weights: a pane saved under its minimum, on a larger window, is drawn at it.
   const drawn = saved !== null && size !== null ? fitTree(saved, size) : saved;
   const geometry = drawn === null ? null : treeGeometry(drawn);
-  const paneProps = (key: string | null) => {
+  const paneProps = (key: string | null, extraClass?: string) => {
     const rect = key === null ? undefined : geometry?.panes.get(key);
-    if (rect === undefined) return { className: "contents" };
+    if (rect === undefined) return { className: cn("contents", extraClass) };
     return {
       "data-split-slot": key,
       "data-split-inner-x": rect.x > 1e-6,
       "data-split-inner-y": rect.y > 1e-6,
-      className: PANE_CLASS,
+      className: cn(PANE_CLASS, extraClass),
       style: paneStyle(rect),
     };
   };
@@ -209,29 +230,34 @@ function SplitWorkspace(props: {
   return (
     <div
       className={
-        split === null
+        grid === null
           ? "contents"
           : "relative flex h-svh min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden overscroll-y-none bg-background md:h-dvh"
       }
       // What upstream measures as the main area: alone, the routed view's own inset is it.
-      data-slot={split === null ? undefined : "sidebar-inset"}
+      data-slot={grid === null ? undefined : "sidebar-inset"}
       inert={background}
     >
       <div
         ref={areaRef}
-        className={split === null ? "contents" : "relative min-h-0 min-w-0 flex-1 overflow-auto"}
+        className={grid === null ? "contents" : "relative min-h-0 min-w-0 flex-1 overflow-auto"}
       >
         <div
-          data-split-grid={split === null ? undefined : true}
-          className={split === null ? "contents" : "relative"}
-          style={split === null ? undefined : (size ?? { width: "100%", height: "100%" })}
+          data-split-grid={grid === null ? undefined : true}
+          className={grid === null ? "contents" : "relative"}
+          style={grid === null ? undefined : (size ?? { width: "100%", height: "100%" })}
         >
           <div
             key="route"
-            data-split-pane-focused={split === null ? undefined : true}
-            {...paneProps(routeKey)}
+            data-split-pane-focused={grid === null ? undefined : true}
+            {...paneProps(
+              routeKey,
+              split === null
+                ? undefined
+                : cn(PANE_CONTROLS_CLASS, !expanded && NO_DETAILS_CARD_CLASS),
+            )}
           >
-            {split === null ? null : (
+            {grid === null ? null : (
               <div
                 aria-hidden
                 className="pointer-events-none absolute inset-x-0 top-0 z-40 h-0.5 bg-primary"
@@ -247,25 +273,44 @@ function SplitWorkspace(props: {
             ) : (
               <ThreadRouteView target={target} background={background} />
             )}
-            {split === null || routeRef === null ? null : <RoutedPaneGrip threadRef={routeRef} />}
+            {grid === null || routeRef === null ? null : <RoutedPaneGrip threadRef={routeRef} />}
+            {split === null || routeRef === null ? null : (
+              // Fixed like upstream's own controls: to the window, or to the pane in a grid.
+              <div className="fixed top-(--workspace-controls-top) right-(--split-controls-right) z-50 flex h-[var(--workspace-topbar-height)] items-center">
+                {expanded ? (
+                  <SplitPaneControls
+                    onBackToGrid={() => setExpanded(null)}
+                    onCloseOthers={() => dissolve(split.id)}
+                  />
+                ) : (
+                  <SplitPaneControls
+                    onExpand={() => setExpanded(routeRef)}
+                    // As when its thread is archived: the route goes on to the next pane.
+                    onClose={() => reconcile(routeRef, { kind: "remove" }, true)}
+                  />
+                )}
+              </div>
+            )}
           </div>
-          {split === null
+          {grid === null
             ? null
-            : panesOf(split).map((paneRef) => {
+            : panesOf(grid).map((paneRef) => {
                 const key = scopedThreadKey(paneRef);
                 return key === routeKey ? null : (
                   <div key={key} {...paneProps(key)}>
                     <SplitSecondaryPane
                       threadRef={paneRef}
                       background={background}
-                      onFocus={() => void focusPane(paneRef)}
+                      onFocus={(at) =>
+                        void focusPane(paneRef).then(() => at && placeComposerCaret(at))
+                      }
                       onRemove={() => removeThread(paneRef)}
-                      onUnsplit={() => dissolve(split.id)}
+                      onExpand={() => void focusPane(paneRef).then(() => setExpanded(paneRef))}
                     />
                   </div>
                 );
               })}
-          {split === null || drawn === null || size === null
+          {grid === null || drawn === null || size === null
             ? null
             : geometry?.dividers.map((divider) => (
                 <SplitDivider
@@ -273,18 +318,37 @@ function SplitWorkspace(props: {
                   divider={divider}
                   root={drawn}
                   size={size}
-                  saved={split.root}
+                  saved={grid.root}
                   onPreview={(from, next) => setDraft(next === null ? null : { from, root: next })}
-                  onCommit={(from, next) => setRoot(split.id, from, next)}
+                  onCommit={(from, next) => setRoot(grid.id, from, next)}
                 />
               ))}
           {droppable && routeRef !== null ? (
-            <SplitDropOverlay root={split?.root ?? leaf(routeRef)} routeRef={routeRef} />
+            <SplitDropOverlay
+              root={grid?.root ?? leaf(routeRef)}
+              expandedIn={expanded ? split.root : null}
+              routeRef={routeRef}
+            />
           ) : null}
         </div>
       </div>
     </div>
   );
+}
+
+/**
+ * A click in a pane's composer focuses the pane, whose chat the routed view then draws in the same
+ * place, with the caret at the end. This puts it where the click was, a frame later, once upstream
+ * has focused the composer. A click elsewhere leaves the caret at the end.
+ */
+function placeComposerCaret(at: { readonly x: number; readonly y: number }) {
+  window.requestAnimationFrame(() => {
+    const editor = document.activeElement;
+    if (!editor?.matches('[data-testid="composer-editor"]')) return;
+    const caret = document.caretRangeFromPoint(at.x, at.y);
+    if (caret === null || !editor.contains(caret.startContainer)) return;
+    window.getSelection()?.collapse(caret.startContainer, caret.startOffset);
+  });
 }
 
 /**
