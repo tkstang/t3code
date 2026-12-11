@@ -90,6 +90,11 @@ export function isSideChatCommandTarget(target: EventTarget | null): boolean {
   );
 }
 
+/** The side chat pane a key event belongs to: its own, or the one that opened its popup. */
+export function sideChatShortcutOwner(target: EventTarget | null): Element | null {
+  return sideChatOwnerFor(target);
+}
+
 function sideChatOwnerFor(target: EventTarget | null): Element | null {
   if (!isElementOfAnyWindow(target)) return null;
   const pane = target.closest("[data-side-chat-pane]");
