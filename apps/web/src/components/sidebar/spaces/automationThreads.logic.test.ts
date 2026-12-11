@@ -4,8 +4,11 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   buildAutomationTaskIndex,
   classifyAutomationThread,
+  automationThreadNeedsUser,
   collectAutomationThreadKeys,
-  filterAutomationThreads,
+  hideSidebarInboxRows,
+  resolveHiddenInboxKeys,
+  type AutomationAttentionInput,
   type AutomationFilterThread,
   type AutomationShellInput,
   type AutomationTaskInput,
@@ -38,6 +41,14 @@ const shell = (overrides: Partial<AutomationShellInput>): AutomationShellInput =
 
 const noAgents = { includeAgentLaunched: false };
 
+/** A run thread as the scheduler leaves it: user-role prompt, nothing a person typed. */
+const runShell = (overrides: Partial<AutomationShellInput>): AutomationShellInput =>
+  shell({
+    latestUserMessageAt: new Date("2026-12-02T10:00:01.000Z"),
+    latestUserAuthoredMessageAt: null,
+    ...overrides,
+  });
+
 describe("classifyAutomationThread", () => {
   it("a thread a recurring task is bound to is an automation; a one-shot wake is not", () => {
     const bound = ThreadId.make("bound");
@@ -52,12 +63,12 @@ describe("classifyAutomationThread", () => {
 
   it("a per-run thread matches its task by project and title, even when the user made the task", () => {
     const index = buildAutomationTaskIndex([task({})]);
-    expect(classifyAutomationThread(shell({ title: "Hourly PR check" }), index, noAgents)).toBe(
+    expect(classifyAutomationThread(runShell({ title: "Hourly PR check" }), index, noAgents)).toBe(
       "scheduled-run",
     );
     expect(
       classifyAutomationThread(
-        shell({ title: "Hourly PR check", projectId: otherProject }),
+        runShell({ title: "Hourly PR check", projectId: otherProject }),
         index,
         noAgents,
       ),
@@ -65,7 +76,7 @@ describe("classifyAutomationThread", () => {
     // Same title, but the thread predates the task: the user's own thread.
     expect(
       classifyAutomationThread(
-        shell({
+        runShell({
           title: "Hourly PR check",
           createdAt: new Date("2026-11-01T00:00:00.000Z") as never,
         }),
@@ -73,6 +84,36 @@ describe("classifyAutomationThread", () => {
         noAgents,
       ),
     ).toBeNull();
+  });
+
+  it("a same-titled thread a person wrote in is never hidden by the title match", () => {
+    const index = buildAutomationTaskIndex([task({ title: "Review PRs" })]);
+    const manual = shell({
+      title: "Review PRs",
+      latestUserMessageAt: new Date("2026-12-02T10:00:01.000Z"),
+      latestUserAuthoredMessageAt: new Date("2026-12-02T10:00:01.000Z"),
+    });
+    expect(classifyAutomationThread(manual, index, noAgents)).toBeNull();
+    // A fresh thread with no messages, or one from a server without the authored watermark.
+    expect(classifyAutomationThread(shell({ title: "Review PRs" }), index, noAgents)).toBeNull();
+    expect(
+      classifyAutomationThread(
+        shell({ title: "Review PRs", latestUserMessageAt: new Date("2026-12-02T10:00:01.000Z") }),
+        index,
+        noAgents,
+      ),
+    ).toBeNull();
+    // The scheduler's prompt as the latest message is evidence on its own.
+    expect(
+      classifyAutomationThread(
+        shell({
+          title: "Review PRs",
+          latestVisibleMessage: { id: "scheduled-task-message:task-1:1765000000000:scheduled" },
+        }),
+        index,
+        noAgents,
+      ),
+    ).toBe("scheduled-run");
   });
 
   it("agent-launched threads count only when opted in; tags always count", () => {
@@ -92,7 +133,7 @@ describe("classifyAutomationThread", () => {
       [
         {
           environmentId: env,
-          threads: [shell({ title: "Hourly PR check" }), shell({ id: ThreadId.make("t2") })],
+          threads: [runShell({ title: "Hourly PR check" }), runShell({ id: ThreadId.make("t2") })],
           index: buildAutomationTaskIndex([task({})]),
         },
       ],
@@ -102,47 +143,126 @@ describe("classifyAutomationThread", () => {
   });
 });
 
-describe("filterAutomationThreads", () => {
+describe("automationThreadNeedsUser", () => {
+  const base: AutomationAttentionInput = {
+    hasPendingApprovals: false,
+    hasPendingUserInput: false,
+    pendingSubagentRequest: null,
+    pendingGuestMessageCount: 0,
+    runtime: null,
+    latestRun: null,
+    lastVisitedAt: "2026-12-02T12:00:00.000Z",
+  };
+
+  it("matches the stock statuses that ask for the user", () => {
+    expect(automationThreadNeedsUser(base)).toBe(false);
+    expect(automationThreadNeedsUser({ ...base, hasPendingApprovals: true })).toBe(true);
+    expect(automationThreadNeedsUser({ ...base, hasPendingUserInput: true })).toBe(true);
+    expect(automationThreadNeedsUser({ ...base, pendingSubagentRequest: "approval" })).toBe(true);
+    // A guest's message waits on the owner.
+    expect(automationThreadNeedsUser({ ...base, pendingGuestMessageCount: 2 })).toBe(true);
+  });
+
+  it("keeps an unseen failure or usage limit, not one already opened", () => {
+    const failedRuntime = {
+      status: "failed",
+      lastErrorClass: null,
+    } as unknown as AutomationAttentionInput["runtime"];
+    const failedRun = {
+      status: "failed",
+      completedAt: "2026-12-02T13:00:00.000Z",
+    } as unknown as AutomationAttentionInput["latestRun"];
+    expect(
+      automationThreadNeedsUser({ ...base, runtime: failedRuntime, latestRun: failedRun }),
+    ).toBe(true);
+    expect(
+      automationThreadNeedsUser({
+        ...base,
+        runtime: failedRuntime,
+        latestRun: failedRun,
+        lastVisitedAt: "2026-12-02T14:00:00.000Z",
+      }),
+    ).toBe(false);
+    expect(
+      automationThreadNeedsUser({
+        ...base,
+        runtime: { status: "failed", lastErrorClass: "usage_limit" } as never,
+        latestRun: failedRun,
+      }),
+    ).toBe(true);
+  });
+});
+
+describe("resolveHiddenInboxKeys", () => {
   const row = (key: string, overrides: Partial<AutomationFilterThread> = {}) => ({
     key,
     pinnedAt: null,
-    hasPendingApprovals: false,
-    hasPendingUserInput: false,
-    hasActionableProposedPlan: false,
+    needsUser: false,
     ...overrides,
   });
   const threads = [
     row("env-1:mine"),
     row("env-1:quiet-run"),
-    row("env-1:asking", { hasPendingUserInput: true }),
+    row("env-1:asking", { needsUser: true }),
     row("env-1:pinned", { pinnedAt: "2026-12-01T00:00:00.000Z" }),
     row("env-1:open"),
   ];
   const automationKeys = new Set(["env-1:quiet-run", "env-1:asking", "env-1:pinned", "env-1:open"]);
-  const run = (mode: "show" | "hide" | "only") =>
-    filterAutomationThreads(threads, {
+  const run = (mode: "show" | "hide" | "only") => [
+    ...resolveHiddenInboxKeys(threads, {
       mode,
       automationKeys,
       routeThreadKey: "env-1:open",
       describe: (thread) => thread,
-    }).map((thread) => thread.key);
+    }),
+  ];
 
-  it("hide keeps automations that are pinned, open, or waiting on the user", () => {
-    expect(run("hide")).toEqual(["env-1:mine", "env-1:asking", "env-1:pinned", "env-1:open"]);
+  it("hide leaves automations that are pinned, open, or waiting on the user", () => {
+    expect(run("hide")).toEqual(["env-1:quiet-run"]);
   });
 
   it("only is the Automations view", () => {
-    expect(run("only")).toEqual(["env-1:quiet-run", "env-1:asking", "env-1:pinned", "env-1:open"]);
+    expect(run("only")).toEqual(["env-1:mine"]);
   });
 
-  it("show returns the same list", () => {
-    expect(
-      filterAutomationThreads(threads, {
-        mode: "show",
-        automationKeys,
-        routeThreadKey: null,
-        describe: (thread) => thread,
-      }),
-    ).toBe(threads);
+  it("show hides nothing", () => {
+    expect(run("show")).toEqual([]);
+  });
+});
+
+describe("hideSidebarInboxRows", () => {
+  type Row = { readonly key: string; readonly project: string };
+  const r = (key: string, project = "in-scope"): Row => ({ key, project });
+  // The partition is already scoped: an out-of-scope automation never reaches it.
+  const partition = {
+    pinnedThreads: [] as Row[],
+    activeThreads: [r("mine"), r("run-a")],
+    workingThreads: [r("run-b")],
+    snoozedThreads: [] as Row[],
+    settledThreads: [r("old-run"), r("old-mine")],
+    visibleThreads: [r("mine"), r("run-a"), r("run-b"), r("old-run"), r("old-mine")],
+  };
+  const hidden = new Set(["run-a", "run-b", "old-run", "out-of-scope-run"]);
+
+  it("removes rows from the sections but leaves visibleThreads for loaded-row accounting", () => {
+    const result = hideSidebarInboxRows(
+      partition,
+      { hiddenKeys: hidden, automationKeys: hidden },
+      (row: Row) => row.key,
+    );
+    expect(result.activeThreads.map((row) => row.key)).toEqual(["mine"]);
+    expect(result.workingThreads).toEqual([]);
+    expect(result.settledThreads.map((row) => row.key)).toEqual(["old-mine"]);
+    expect(result.visibleThreads).toBe(partition.visibleThreads);
+  });
+
+  it("counts only hidden automation rows in the scoped partition", () => {
+    const result = hideSidebarInboxRows(
+      partition,
+      { hiddenKeys: new Set([...hidden, "mine"]), automationKeys: hidden },
+      (row: Row) => row.key,
+    );
+    // out-of-scope-run is hidden but not in this partition; mine is hidden by a Space, not counted.
+    expect(result.hiddenInboxCount).toBe(3);
   });
 });

@@ -1,8 +1,12 @@
 /**
- * Custom (not upstream). Shells carry no automation marker: task runs inherit the task's
- * createdBy/creationSource. Bound tasks name their thread; per-run threads match the task's
- * project and locked title; agent-launched (agent + mcp) threads count only when opted in.
+ * Custom (not upstream). Hide only on positive evidence: an `automation` tag, a recurring task
+ * bound to the thread, or a per-run thread matching an unbound task's title that no person has
+ * written in (the scheduler's prompt is not user-authored). Agent-launched threads are opt-in.
  */
+import {
+  resolveThreadListRowStatus,
+  type ThreadListRowStatusInput,
+} from "@t3tools/client-runtime/state/thread-status";
 import type {
   EnvironmentId,
   OrchestrationV2ThreadShell,
@@ -14,6 +18,8 @@ import type {
 import type { AutomationFilterMode } from "./sidebarSpaces.logic";
 
 const AUTOMATION_THREAD_TAG = "automation";
+/** The scheduler's message id for a run: `scheduled-task-message:<taskId>:…` (ScheduledTaskService). */
+const SCHEDULED_TASK_MESSAGE_PREFIX = "scheduled-task-message:";
 
 export type AutomationKind =
   | "tagged"
@@ -33,13 +39,17 @@ export type AutomationShellInput = Pick<
 > & {
   readonly tags?: ReadonlyArray<string> | undefined;
   readonly workflowRun?: unknown;
+  readonly latestUserMessageAt?: unknown;
+  /** Absent from older servers: then no thread counts as untouched. */
+  readonly latestUserAuthoredMessageAt?: unknown;
+  readonly latestVisibleMessage?: { readonly id: string } | null | undefined;
 };
 
 export interface AutomationTaskIndex {
   /** Threads a recurring task is bound to. */
   readonly boundThreadIds: ReadonlySet<ThreadId>;
-  /** New-thread tasks by `${projectId}\n${title}`, with their earliest creation time. */
-  readonly runTitleCreatedAt: ReadonlyMap<string, number>;
+  /** New-thread tasks by `${projectId}\n${title}`: their ids and earliest creation time. */
+  readonly runTasks: ReadonlyMap<string, { readonly createdAt: number; readonly ids: string[] }>;
 }
 
 const runTitleKey = (projectId: ProjectId, title: string) => `${projectId}\n${title.trim()}`;
@@ -52,25 +62,28 @@ export function buildAutomationTaskIndex(
   tasks: ReadonlyArray<AutomationTaskInput>,
 ): AutomationTaskIndex {
   const boundThreadIds = new Set<ThreadId>();
-  const runTitleCreatedAt = new Map<string, number>();
+  const runTasks = new Map<string, { createdAt: number; ids: string[] }>();
   for (const task of tasks) {
     if (task.threadId !== null) {
       if (task.schedule.type !== "once") boundThreadIds.add(task.threadId);
       continue;
     }
     const key = runTitleKey(task.projectId, task.title);
-    const createdAt = Date.parse(task.createdAt);
-    const previous = runTitleCreatedAt.get(key);
-    if (Number.isFinite(createdAt) && (previous === undefined || createdAt < previous)) {
-      runTitleCreatedAt.set(key, createdAt);
+    const parsed = Date.parse(task.createdAt);
+    const createdAt = Number.isFinite(parsed) ? parsed : Number.POSITIVE_INFINITY;
+    const previous = runTasks.get(key);
+    if (previous === undefined) runTasks.set(key, { createdAt, ids: [task.id] });
+    else {
+      previous.ids.push(task.id);
+      previous.createdAt = Math.min(previous.createdAt, createdAt);
     }
   }
-  return { boundThreadIds, runTitleCreatedAt };
+  return { boundThreadIds, runTasks };
 }
 
 export const EMPTY_AUTOMATION_TASK_INDEX: AutomationTaskIndex = {
   boundThreadIds: new Set(),
-  runTitleCreatedAt: new Map(),
+  runTasks: new Map(),
 };
 
 function toMillis(value: unknown): number {
@@ -83,6 +96,21 @@ function toMillis(value: unknown): number {
   return Number.NaN;
 }
 
+/**
+ * Positive evidence that a task run made this thread: the scheduler's prompt is its latest
+ * message, or it has user-role messages and none of them was typed by a person.
+ */
+function hasScheduledRunEvidence(shell: AutomationShellInput, taskIds: ReadonlyArray<string>) {
+  const latestId = shell.latestVisibleMessage?.id;
+  if (
+    latestId !== undefined &&
+    taskIds.some((id) => latestId.startsWith(`${SCHEDULED_TASK_MESSAGE_PREFIX}${id}:`))
+  ) {
+    return true;
+  }
+  return shell.latestUserMessageAt != null && shell.latestUserAuthoredMessageAt === null;
+}
+
 export function classifyAutomationThread(
   shell: AutomationShellInput,
   index: AutomationTaskIndex,
@@ -90,11 +118,13 @@ export function classifyAutomationThread(
 ): AutomationKind | null {
   if (shell.tags?.includes(AUTOMATION_THREAD_TAG)) return "tagged";
   if (index.boundThreadIds.has(shell.id)) return "scheduled-bound";
-  const taskCreatedAt = index.runTitleCreatedAt.get(runTitleKey(shell.projectId, shell.title));
-  if (taskCreatedAt !== undefined) {
+  const runTask = index.runTasks.get(runTitleKey(shell.projectId, shell.title));
+  if (runTask !== undefined && hasScheduledRunEvidence(shell, runTask.ids)) {
     const createdAt = toMillis(shell.createdAt);
     // A small allowance: the run's thread and the task row are stamped by different writers.
-    if (!Number.isFinite(createdAt) || createdAt >= taskCreatedAt - 60_000) return "scheduled-run";
+    if (!Number.isFinite(createdAt) || createdAt >= runTask.createdAt - 60_000) {
+      return "scheduled-run";
+    }
   }
   if (shell.workflowRun != null) return "workflow";
   if (options.includeAgentLaunched && shell.createdBy === "agent" && shell.creationSource === "mcp")
@@ -122,32 +152,37 @@ export function collectAutomationThreadKeys(
   return keys;
 }
 
-export interface AutomationFilterThread {
-  readonly key: string;
-  readonly pinnedAt: string | null;
-  readonly hasPendingApprovals: boolean;
-  readonly hasPendingUserInput: boolean;
-  readonly hasActionableProposedPlan: boolean;
-  readonly pendingSubagentRequest?: unknown;
-}
+export type AutomationAttentionInput = ThreadListRowStatusInput;
 
-/** An automation thread that wants the user stays in the inbox while hidden. */
-function automationThreadNeedsUser(thread: AutomationFilterThread): boolean {
+/**
+ * An automation thread that wants its owner stays listed while hidden. Matches the stock row
+ * status that asks for the user (approval, input, a guest's request, including subagent
+ * requests), plus an unseen failure or usage limit. A ready plan may stay hidden.
+ */
+export function automationThreadNeedsUser(thread: AutomationAttentionInput): boolean {
+  if (thread.pendingSubagentRequest != null) return true;
+  const status = resolveThreadListRowStatus(thread);
   return (
-    thread.hasPendingApprovals ||
-    thread.hasPendingUserInput ||
-    thread.hasActionableProposedPlan ||
-    thread.pendingSubagentRequest != null
+    status === "approval" ||
+    status === "input" ||
+    status === "request" ||
+    status === "failed" ||
+    status === "limited"
   );
 }
 
+export interface AutomationFilterThread {
+  readonly key: string;
+  readonly pinnedAt: string | null;
+  readonly needsUser: boolean;
+}
+
 /**
- * Apply the automation filter to the sidebar's listed threads.
- * - show: unchanged.
- * - hide: drop automation threads unless pinned, open, or waiting on the user.
- * - only: the Automations view: automation threads, plus the open thread.
+ * Keys the filter takes out of the sidebar sections, after partitioning. hide: automations
+ * unless pinned, open, or waiting on the user. only (the Automations view): everything but
+ * automations and the open thread.
  */
-export function filterAutomationThreads<T>(
+export function resolveHiddenInboxKeys<T>(
   threads: ReadonlyArray<T>,
   input: {
     readonly mode: AutomationFilterMode;
@@ -155,15 +190,63 @@ export function filterAutomationThreads<T>(
     readonly routeThreadKey: string | null;
     readonly describe: (thread: T) => AutomationFilterThread;
   },
-): ReadonlyArray<T> {
-  if (input.mode === "show") return threads;
-  if (input.mode === "hide" && input.automationKeys.size === 0) return threads;
-  const kept = threads.filter((thread) => {
+): ReadonlySet<string> {
+  const hidden = new Set<string>();
+  if (input.mode === "show") return hidden;
+  if (input.mode === "hide" && input.automationKeys.size === 0) return hidden;
+  for (const thread of threads) {
     const described = input.describe(thread);
-    if (described.key === input.routeThreadKey) return true;
+    if (described.key === input.routeThreadKey) continue;
     const isAutomation = input.automationKeys.has(described.key);
-    if (input.mode === "only") return isAutomation;
-    return !isAutomation || described.pinnedAt !== null || automationThreadNeedsUser(described);
-  });
-  return kept.length === threads.length ? threads : kept;
+    const keep =
+      input.mode === "only"
+        ? isAutomation
+        : !isAutomation || described.pinnedAt !== null || described.needsUser;
+    if (!keep) hidden.add(described.key);
+  }
+  return hidden;
+}
+
+interface SidebarSections<T> {
+  readonly pinnedThreads: ReadonlyArray<T>;
+  readonly activeThreads: ReadonlyArray<T>;
+  readonly workingThreads: ReadonlyArray<T>;
+  readonly snoozedThreads: ReadonlyArray<T>;
+  readonly settledThreads: ReadonlyArray<T>;
+}
+
+/**
+ * Take hidden rows out of a partition's sections only: `visibleThreads` stays whole so loaded
+ * older-Settled rows still count as loaded. `hiddenInboxCount` counts hidden automation rows
+ * in this scoped partition.
+ */
+export function hideSidebarInboxRows<T, P extends SidebarSections<T>>(
+  partition: P,
+  hiding: {
+    readonly hiddenKeys: ReadonlySet<string>;
+    readonly automationKeys: ReadonlySet<string>;
+  } | null,
+  keyOf: (thread: T) => string,
+): P & { readonly hiddenInboxCount: number } {
+  if (hiding === null || hiding.hiddenKeys.size === 0) return { ...partition, hiddenInboxCount: 0 };
+  const counted = new Set<string>();
+  const keep = (list: ReadonlyArray<T>) => {
+    const kept = list.filter((thread) => {
+      const key = keyOf(thread);
+      if (!hiding.hiddenKeys.has(key)) return true;
+      if (hiding.automationKeys.has(key)) counted.add(key);
+      return false;
+    });
+    return kept.length === list.length ? list : kept;
+  };
+  // Sections keep their array type; only rows are removed.
+  return {
+    ...partition,
+    pinnedThreads: keep(partition.pinnedThreads),
+    activeThreads: keep(partition.activeThreads),
+    workingThreads: keep(partition.workingThreads),
+    snoozedThreads: keep(partition.snoozedThreads),
+    settledThreads: keep(partition.settledThreads),
+    hiddenInboxCount: counted.size,
+  } as P & { readonly hiddenInboxCount: number };
 }
