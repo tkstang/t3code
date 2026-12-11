@@ -410,6 +410,21 @@ it("a resize saves only its own row or column, and not onto a split that changed
     expect(document.querySelector('[aria-orientation="horizontal"]')).toBeNull(),
   );
   expect(layout()).toBe("a | b");
+
+  // The divider is still there when only a later pane leaves: the rest stop following the drag.
+  saveSplit(rowOf(refs));
+  await vi.waitFor(() => expect(paneBox(refs[2]!).width).toBeGreaterThan(0));
+  const first = centerOf(document.querySelector('[role="separator"]')!);
+  await press(first);
+  await move({ ...first, x: first.x + 20 }, true);
+  useSplitPanesStore.getState().removeThread(refs[2]!);
+  await vi.waitFor(() => expect(document.querySelectorAll('[role="separator"]')).toHaveLength(1));
+  await move({ ...first, x: first.x + 40 }, true);
+  await vi.waitFor(() =>
+    expect(paneBox(refs[1]!).right).toBeCloseTo(grid().getBoundingClientRect().right, 0),
+  );
+  await release({ ...first, x: first.x + 40 });
+  expect(savedWeights()).toEqual([0.5, 0.5]);
 });
 
 it("a right-panel shortcut pressed in a secondary pane focuses that pane and acts on its thread", async () => {

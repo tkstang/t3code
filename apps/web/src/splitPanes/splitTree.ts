@@ -154,6 +154,18 @@ function insert(root: PaneNode, placement: Placement, added: ReadonlyArray<PaneL
   });
 }
 
+/** The refs a placement moves: a pane cannot take half of itself, so there its own thread stays. */
+function movingRefs(
+  root: PaneNode,
+  placement: Placement,
+  refs: ReadonlyArray<ScopedThreadRef>,
+): ReadonlyArray<ScopedThreadRef> {
+  const target = nodeAt(root, placement.path);
+  if (placement.mode === "beside" || target?.kind !== "leaf") return refs;
+  const targetKey = scopedThreadKey(target.ref);
+  return refs.filter((ref) => scopedThreadKey(ref) !== targetKey);
+}
+
 /**
  * Opens `refs` at `placement`. One that already has a pane in this tree moves there. Null when
  * nothing would change: the placement is gone, or a pane was dropped on its own half.
@@ -163,12 +175,8 @@ export function placeRefs(
   placement: Placement,
   refs: ReadonlyArray<ScopedThreadRef>,
 ): PaneNode | null {
-  const target = nodeAt(root, placement.path);
-  if (target === null) return null;
-  const targetKey = target.kind === "leaf" ? scopedThreadKey(target.ref) : null;
-  const own = (ref: ScopedThreadRef) => scopedThreadKey(ref) === targetKey;
-  const moving = placement.mode === "half" ? refs.filter((ref) => !own(ref)) : refs;
-  if (moving.length === 0) return null;
+  const moving = movingRefs(root, placement, refs);
+  if (nodeAt(root, placement.path) === null || moving.length === 0) return null;
   const keys = new Set(moving.map(scopedThreadKey));
   const old = new Set(leavesOf(root).filter((node) => keys.has(scopedThreadKey(node.ref))));
   const inserted = insert(root, placement, moving.map(leaf));
@@ -392,8 +400,8 @@ const EDGE_BAND = 1 / 3;
 export const BESIDE_BAND_PX = 32;
 /**
  * What dropping `dragged` at `point` in one pane does. `pane` is the part of it that takes drops
- * (its composer takes its own), `grid` the size the tree is drawn at. With nothing in `dragged`
- * there is no room for another pane. Null when the drop would do nothing, as for a pane dropped on
+ * (its composer takes its own), `grid` the size the tree is drawn at and `area` the part of it in
+ * view. `placeable` is what of `dragged` the pane cap leaves room for. Null when the drop would do nothing, as for a pane dropped on
  * itself, so a slip while clicking its title cannot rearrange the grid.
  */
 export function resolveDrop(input: {
@@ -401,8 +409,10 @@ export function resolveDrop(input: {
   readonly ref: ScopedThreadRef;
   readonly pane: PxRect;
   readonly grid: PxSize;
+  readonly area: PxSize;
   readonly point: { readonly x: number; readonly y: number };
   readonly dragged: ReadonlyArray<ScopedThreadRef>;
+  readonly placeable: ReadonlyArray<ScopedThreadRef>;
 }): DropHit | null {
   const { root, pane, point, dragged } = input;
   const path = pathOf(root, input.ref);
@@ -426,31 +436,40 @@ export function resolveDrop(input: {
     const band = Math.floor(Math.max(0, px[side]) / BESIDE_BAND_PX);
     const picked = places[Math.max(0, places.length - 1 - band)]!;
     for (const placement of [picked, ...places.filter((place) => place !== picked)]) {
-      const preview = previewPlacement(root, placement, dragged, input.grid);
+      const preview = previewPlacement(root, placement, input.placeable, input.grid, input.area);
       if (preview !== null) return { kind: "place", placement, preview };
     }
   }
   return inSplit ? { kind: "show", noRoom: sides.length > 0 } : null;
 }
 
-/** The place `refs` take together once dropped, or null when a pane would go under its minimum. */
+/**
+ * The place `refs` take together once dropped, as fractions of `grid`, or null when that needs a
+ * larger grid. A grid that scrolls in its `area` can shrink when a pane moves.
+ */
 export function previewPlacement(
   root: PaneNode,
   placement: Placement,
   refs: ReadonlyArray<ScopedThreadRef>,
   grid: PxSize,
+  area: PxSize = grid,
 ): FracRect | null {
   const next = placeRefs(root, placement, refs);
   if (next === null) return null;
   if (minExtent(next, "row") > grid.width || minExtent(next, "column") > grid.height) return null;
-  const { panes } = treeGeometry(fitTree(next, grid));
-  const rects = refs.flatMap((ref) => panes.get(scopedThreadKey(ref)) ?? []);
+  const size = gridSize(next, area);
+  const { panes } = treeGeometry(fitTree(next, size));
+  const rects = movingRefs(root, placement, refs).flatMap(
+    (ref) => panes.get(scopedThreadKey(ref)) ?? [],
+  );
   const x = Math.min(...rects.map((rect) => rect.x));
   const y = Math.min(...rects.map((rect) => rect.y));
+  const scaleX = size.width / grid.width;
+  const scaleY = size.height / grid.height;
   return {
-    x,
-    y,
-    w: Math.max(...rects.map((rect) => rect.x + rect.w)) - x,
-    h: Math.max(...rects.map((rect) => rect.y + rect.h)) - y,
+    x: x * scaleX,
+    y: y * scaleY,
+    w: (Math.max(...rects.map((rect) => rect.x + rect.w)) - x) * scaleX,
+    h: (Math.max(...rects.map((rect) => rect.y + rect.h)) - y) * scaleY,
   };
 }
