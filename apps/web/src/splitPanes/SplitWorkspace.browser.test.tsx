@@ -35,6 +35,7 @@ import { useSplitPanesStore } from "./splitPanesStore";
 import { leaf, type PaneNode } from "./splitTree";
 
 // The socket is the only fake layer.
+// oxlint-disable-next-line t3code/no-mock-soup-in-tests -- the same two fakes as upstream's ChatView browser tests, which its config exempts by name
 vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
   const [actual, { fakeDriver }, Layer] = await Promise.all([
     importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
@@ -44,6 +45,7 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
+// oxlint-disable-next-line t3code/no-mock-soup-in-tests -- the same two fakes as upstream's ChatView browser tests, which its config exempts by name
 vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   ...(await original()),
   trackRpcRequestSent: () => {},
