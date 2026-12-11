@@ -273,6 +273,9 @@ import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { SidebarProjectScopeMenu } from "./sidebar/SidebarProjectScopeMenu";
+// custom: Spaces + automation filter (tkstang/spaces-poc)
+import { SidebarSpaceBar } from "./sidebar/spaces/SidebarSpaceBar";
+import { useSidebarInboxThreads } from "./sidebar/spaces/useSidebarInboxThreads";
 import {
   composerDraftHasUserContent,
   DraftId,
@@ -1345,6 +1348,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     },
   );
 
+  // custom: Spaces + automation filter (tkstang/spaces-poc)
+  const { inboxThreads, hiddenAutomationCount } = useSidebarInboxThreads({
+    threads: listedThreads,
+    isSearching: isSearchingThreads,
+    routeThreadKey: routeRowThreadKey,
+  });
   const {
     pinnedThreads,
     draggableThreadKeys,
@@ -1386,7 +1395,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     serverConfigs,
     connectedEnvironmentIds,
     optimisticDrop,
-    threads: listedThreads,
+    threads: inboxThreads,
     delegatedUnderParent,
     routeRowThreadKey,
     departingThreadKey,
@@ -3549,6 +3558,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               searchResultCount={threadSearchResults.length}
               activeSearchResultIndex={activeSearchResultIndex}
               onClearSearch={clearThreadSearch}
+            />
+            {/* custom: Spaces + automation filter (tkstang/spaces-poc) */}
+            <SidebarSpaceBar
+              scopeGroups={scopeGroups}
+              projectScopeKeys={projectScopeKeys}
+              onSetProjectScopeKeys={setProjectScopeKeys}
+              gestureContainerRef={sidebarContentRef}
+              hiddenAutomationCount={hiddenAutomationCount}
             />
           </SidebarGroup>
         }
