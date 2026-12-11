@@ -26,7 +26,8 @@ export function SplitDivider(props: {
   readonly root: PaneNode;
   readonly size: PxSize;
   readonly saved: PaneNode;
-  readonly onPreview: (next: PaneNode | null) => void;
+  /** Both name the saved tree the resize started from, which may have changed since. */
+  readonly onPreview: (from: PaneNode, next: PaneNode | null) => void;
   readonly onCommit: (from: PaneNode, next: PaneNode) => void;
 }) {
   const { divider, root, size, saved, onPreview, onCommit } = props;
@@ -49,7 +50,7 @@ export function SplitDivider(props: {
     if (active === null) return;
     drag.current = null;
     if (keep && active.latest !== active.drawn) commit(active.saved, active.latest);
-    onPreview(null);
+    onPreview(active.saved, null);
   };
   return (
     <div
@@ -88,7 +89,7 @@ export function SplitDivider(props: {
         if (active === null) return;
         const moved = active.at + (pointer(event) - active.start) / extent;
         active.latest = resizeBranch(active.drawn, divider, moved, extent);
-        onPreview(withBranchWeights(active.saved, active.latest, divider.path));
+        onPreview(active.saved, withBranchWeights(active.saved, active.latest, divider.path));
       }}
       onPointerUp={() => end(true)}
       onPointerCancel={() => end(false)}
