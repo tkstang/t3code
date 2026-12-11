@@ -11,36 +11,49 @@ import {
   buildAutomationTaskIndex,
   collectAutomationThreadKeys,
   EMPTY_AUTOMATION_TASK_INDEX,
+  type AutomationTaskIndex,
 } from "./automationThreads.logic";
 
 const NO_KEYS: ReadonlySet<string> = new Set();
 const NO_KEYS_ATOM = Atom.make((): ReadonlySet<string> => NO_KEYS);
+const SEPARATOR = "\u0001";
 
 /**
- * One atom per (environments, agent option): reads raw V2 shells, which keep `createdBy`,
- * `creationSource` and `tags` that the sidebar's EnvironmentThreadShell model drops, and the
- * live scheduled task list the Settings page and thread Automations card already subscribe to.
+ * Raw V2 shells keep `createdBy`, `creationSource` and `tags`, which the sidebar model drops.
+ * They are read for every environment that still lists rows, and a host's last task list is
+ * kept while it is away, so a dropped host does not unhide its automations.
  */
 const automationKeysAtom = Atom.family((key: string) => {
-  const [environmentKey, includeAgentLaunched] = key.split("\u0001") as [string, string];
+  const [rowKey, connectedKey, includeAgentLaunched] = key.split(SEPARATOR) as [
+    string,
+    string,
+    string,
+  ];
   const tasksAtom = environmentAtomList("custom-automation-tasks", (environmentId) =>
     serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
-  )(environmentKey);
+  )(connectedKey);
+  const lastIndexByEnvironment = new Map<EnvironmentId, AutomationTaskIndex>();
   let previous: ReadonlySet<string> = NO_KEYS;
   return Atom.make((get): ReadonlySet<string> => {
-    if (environmentKey === "") return NO_KEYS;
-    const environmentIds = environmentKey.split("\n") as EnvironmentId[];
+    if (rowKey === "") return NO_KEYS;
+    const connectedIds = connectedKey === "" ? [] : (connectedKey.split("\n") as EnvironmentId[]);
     const taskResults = get(tasksAtom);
-    const next = collectAutomationThreadKeys(
-      environmentIds.map((environmentId, index) => {
-        const result = taskResults[index];
-        const tasks = result ? (AsyncResult.getOrElse(result, () => null)?.tasks ?? []) : [];
-        return {
+    connectedIds.forEach((environmentId, index) => {
+      const result = taskResults[index];
+      const tasks = result ? AsyncResult.getOrElse(result, () => null)?.tasks : undefined;
+      if (tasks !== undefined) {
+        lastIndexByEnvironment.set(
           environmentId,
-          threads: get(environmentThreadShells.environmentThreadsAtom(environmentId)),
-          index: tasks.length > 0 ? buildAutomationTaskIndex(tasks) : EMPTY_AUTOMATION_TASK_INDEX,
-        };
-      }),
+          tasks.length > 0 ? buildAutomationTaskIndex(tasks) : EMPTY_AUTOMATION_TASK_INDEX,
+        );
+      }
+    });
+    const next = collectAutomationThreadKeys(
+      (rowKey.split("\n") as EnvironmentId[]).map((environmentId) => ({
+        environmentId,
+        threads: get(environmentThreadShells.environmentThreadsAtom(environmentId)),
+        index: lastIndexByEnvironment.get(environmentId) ?? EMPTY_AUTOMATION_TASK_INDEX,
+      })),
       { includeAgentLaunched: includeAgentLaunched === "1" },
     );
     // Keep identity across streaming ticks so the sidebar does not re-filter for nothing.
@@ -54,8 +67,13 @@ const automationKeysAtom = Atom.family((key: string) => {
 export function useAutomationThreadKeys(input: {
   readonly enabled: boolean;
   readonly includeAgentLaunched: boolean;
+  readonly rowEnvironmentIds: ReadonlyArray<EnvironmentId>;
 }): ReadonlySet<string> {
   const connectedIds = useConnectedEnvironmentIds();
-  const key = `${environmentIdsKey(connectedIds)}\u0001${input.includeAgentLaunched ? "1" : "0"}`;
+  const key = [
+    environmentIdsKey(input.rowEnvironmentIds),
+    environmentIdsKey(connectedIds),
+    input.includeAgentLaunched ? "1" : "0",
+  ].join(SEPARATOR);
   return useAtomValue(input.enabled ? automationKeysAtom(key) : NO_KEYS_ATOM);
 }
