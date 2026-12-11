@@ -2,14 +2,12 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { Columns2Icon, Maximize2Icon, XIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type MouseEvent as ReactMouseEvent } from "react";
 
 import ChatView from "../components/ChatView";
 import { startPaletteThreadDrag } from "../components/CommandPalette.drag";
 import { BackgroundThreadContext, HiddenThreadContext } from "../components/chat/backgroundThread";
 import { PoppedOutThreadState } from "../components/ThreadPopoutHost";
-import { Button } from "../components/ui/button";
 import { toastManager } from "../components/ui/toast";
 import { ComposerHandleContext } from "../composerHandleContext";
 import { useDiffPanelStore } from "../diffPanelStore";
@@ -24,6 +22,26 @@ import { cn } from "../lib/utils";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "../workspaceTitlebar";
 import { SPLIT_COPY } from "./copy";
 import { usePaneLifecycle } from "./SplitLifecycle";
+import { SplitPaneControls } from "./SplitPaneControls";
+
+const COMPOSER_EDITOR = '[data-testid="composer-editor"]';
+/** Controls that act on a click themselves, some of them in a popup that a focus change would close. */
+const CONTROLS =
+  'a, button, input, textarea, select, summary, label, audio, video, iframe, [contenteditable="true"], [role="button"], [role="link"], [role="menuitem"], [role="tab"], [role="checkbox"], [role="switch"]';
+
+/**
+ * Whether a click in the pane should focus it: anywhere but on a control, or after selecting text,
+ * which the change of focus would drop. The composer is the one control that counts.
+ */
+function clickFocusesPane(event: ReactMouseEvent<HTMLElement>): boolean {
+  const target = event.target instanceof Element ? event.target : null;
+  // React also bubbles clicks from this pane's popups, which are elsewhere in the DOM.
+  if (event.defaultPrevented || target === null || !event.currentTarget.contains(target)) {
+    return false;
+  }
+  if (window.getSelection()?.isCollapsed === false) return false;
+  return target.closest(COMPOSER_EDITOR) !== null || target.closest(CONTROLS) === null;
+}
 
 /**
  * A split pane that is not the routed one. It draws the thread the way a pop-out window does: an
@@ -33,11 +51,12 @@ import { usePaneLifecycle } from "./SplitLifecycle";
 export function SplitSecondaryPane(props: {
   readonly threadRef: ScopedThreadRef;
   readonly background: boolean;
-  readonly onFocus: () => void;
+  /** `at` is where the click that asks for it landed. */
+  readonly onFocus: (at?: { readonly x: number; readonly y: number }) => void;
   readonly onRemove: () => void;
-  readonly onUnsplit: () => void;
+  readonly onExpand: () => void;
 }) {
-  const { threadRef, background, onFocus, onRemove, onUnsplit } = props;
+  const { threadRef, background, onFocus, onRemove, onExpand } = props;
   const key = scopedThreadKey(threadRef);
   const shell = useQuietThreadShell(threadRef);
   const shellStatus = useEnvironmentShellStatus(threadRef.environmentId);
@@ -81,14 +100,20 @@ export function SplitSecondaryPane(props: {
       toastManager.add({
         type: "info",
         title: SPLIT_COPY.runFromFocusedPane,
-        actionProps: { children: SPLIT_COPY.focusPane, onClick: onFocus },
+        actionProps: { children: SPLIT_COPY.focusPane, onClick: () => onFocus() },
       });
     },
   };
 
   if (verdict !== null) return null;
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-split-pane={key}>
+    <div
+      className="flex min-h-0 flex-1 flex-col"
+      data-split-pane={key}
+      onClick={(event) => {
+        if (clickFocusesPane(event)) onFocus({ x: event.clientX, y: event.clientY });
+      }}
+    >
       <div
         className={cn(
           "drag-region flex h-[var(--workspace-topbar-height)] shrink-0 items-center gap-1 border-b border-border pr-1 pl-3",
@@ -98,7 +123,7 @@ export function SplitSecondaryPane(props: {
         <button
           type="button"
           className="min-w-0 flex-1 touch-none truncate text-left text-sm font-medium text-muted-foreground hover:text-foreground [-webkit-app-region:no-drag]"
-          onClick={onFocus}
+          onClick={() => onFocus()}
           // The same drag as a sidebar thread's, so the split's drop layer moves this pane.
           onPointerDown={(event) => {
             startPaletteThreadDrag(event.nativeEvent, threadRef, shell?.title ?? SPLIT_COPY.thread);
@@ -106,32 +131,7 @@ export function SplitSecondaryPane(props: {
         >
           {shell?.title ?? SPLIT_COPY.thread}
         </button>
-        <div className="flex shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag]">
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            aria-label={SPLIT_COPY.focusPane}
-            onClick={onFocus}
-          >
-            <Maximize2Icon />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            aria-label={SPLIT_COPY.unsplit}
-            onClick={onUnsplit}
-          >
-            <Columns2Icon />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            aria-label={SPLIT_COPY.removeFromSplit}
-            onClick={onRemove}
-          >
-            <XIcon />
-          </Button>
-        </div>
+        <SplitPaneControls onExpand={onExpand} onClose={onRemove} />
       </div>
       {hidden ? (
         <p className="p-3 text-xs text-muted-foreground">{SPLIT_COPY.hiddenByFilter}</p>
