@@ -63,6 +63,18 @@ export function useThreadContextDragGhost(): ThreadContextDragGhost | null {
   );
 }
 
+/** Whether a drag is on, for a view that does not follow its every move. */
+export function useThreadContextDragActive(): boolean {
+  return useSyncExternalStore(
+    (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    () => ghost !== null,
+    () => false,
+  );
+}
+
 /** The drag as of now, its release point included, for a drop handler. */
 export const readThreadContextDragGhost = () => ghost;
 
