@@ -15,6 +15,7 @@ import {
   deriveRecentAutomationRuns,
   deriveWaitingForYou,
   formatAgo,
+  openPullRequestsSummary,
   pullRequestAttention,
   shellFeedState,
   summarizeFeedCoverage,
@@ -312,6 +313,21 @@ describe("deriveOpenPullRequests", () => {
     ];
     expect(deriveOpenPullRequests(threads).map((item) => item.number)).toEqual([12]);
     expect(countUnsyncedPullRequests(threads)).toBe(1);
+  });
+
+  it("never says there are no open pull requests while some links are unsynced", () => {
+    // Only unsynced links: the unknown state is the empty message, with no footer under it.
+    expect(openPullRequestsSummary({ openCount: 0, unsyncedCount: 2 })).toEqual({
+      empty: "unconfirmed",
+      footer: false,
+    });
+    expect(openPullRequestsSummary({ openCount: 0, unsyncedCount: 0 })).toEqual({
+      empty: "none",
+      footer: false,
+    });
+    // A list of confirmed ones keeps the footer that qualifies it.
+    expect(openPullRequestsSummary({ openCount: 1, unsyncedCount: 2 }).footer).toBe(true);
+    expect(openPullRequestsSummary({ openCount: 1, unsyncedCount: 0 }).footer).toBe(false);
   });
 
   it("reads a link without a snapshot as unknown", () => {
