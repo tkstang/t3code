@@ -12,6 +12,7 @@ import {
   pathOf,
   placementsAt,
   placeRefs,
+  previewPlacement,
   resizeBranch,
   resolveDrop,
   type Side,
@@ -136,7 +137,12 @@ describe("where a drop lands", () => {
     id: string,
     x: number,
     y: number,
-    { dragged = ["d"], grid = big }: { dragged?: string[]; grid?: typeof big } = {},
+    {
+      dragged = ["d"],
+      placeable = dragged,
+      grid = big,
+      area = grid,
+    }: { dragged?: string[]; placeable?: string[]; grid?: typeof big; area?: typeof big } = {},
   ) => {
     const rect = treeGeometry(root).panes.get(scopedThreadKey(ref(id)))!;
     const refs = dragged.map(ref);
@@ -151,19 +157,21 @@ describe("where a drop lands", () => {
       },
       grid,
       point: { x, y },
+      area,
       dragged: refs,
+      placeable: placeable.map(ref),
     });
     if (hit === null) return "nothing";
     if (hit.kind === "show") return hit.noRoom ? "show (no room)" : "show";
-    const next = placeRefs(root, hit.placement, refs)!;
+    const next = placeRefs(root, hit.placement, placeable.map(ref))!;
     if (refs.length === 1) {
-      // The preview is exactly where the pane is then drawn.
-      const drawn = treeGeometry(fitTree(next, grid)).panes.get(scopedThreadKey(refs[0]!));
-      expect(hit.preview).toEqual({
-        ...drawn,
-        w: expect.closeTo(drawn!.w),
-        h: expect.closeTo(drawn!.h),
-      });
+      // The preview is exactly where the pane is then drawn, in pixels.
+      const size = gridSize(next, area);
+      const drawn = treeGeometry(fitTree(next, size)).panes.get(scopedThreadKey(refs[0]!))!;
+      expect(hit.preview.x * grid.width).toBeCloseTo(drawn.x * size.width);
+      expect(hit.preview.y * grid.height).toBeCloseTo(drawn.y * size.height);
+      expect(hit.preview.w * grid.width).toBeCloseTo(drawn.w * size.width);
+      expect(hit.preview.h * grid.height).toBeCloseTo(drawn.h * size.height);
     }
     return `${hit.placement.mode}: ${show(next)}`;
   };
@@ -196,12 +204,37 @@ describe("where a drop lands", () => {
     expect(drop(four, "a", 60, 500)).toBe("half: d | a | b | c | x");
     const five = row(A, B, C, leaf(ref("x")), leaf(ref("y")));
     expect(drop(five, "a", 60, 500)).toBe("show (no room)");
-    expect(drop(four, "a", 60, 500, { dragged: [] })).toBe("show (no room)");
+    expect(drop(four, "a", 60, 500, { placeable: [] })).toBe("show (no room)");
   });
 
   it("moves an open pane where a new one would not fit, and leaves one dropped on itself", () => {
     const five = row(A, B, C, leaf(ref("x")), leaf(ref("y")));
     expect(drop(five, "a", 10, 500, { dragged: ["c"] })).toBe("beside: c | a | b | x | y");
     expect(drop(five, "a", 10, 10, { dragged: ["a"] })).toBe("nothing");
+  });
+
+  it("previews a move that lets a scrolling grid shrink at the size it shrinks to", () => {
+    const grid = { width: 960, height: 1000 };
+    const area = { width: 800, height: 1000 };
+    expect(drop(row(A, B, C), "a", 160, 900, { dragged: ["c"], grid, area })).toBe(
+      "half: (a / c) | b",
+    );
+  });
+
+  it("previews only the threads that move when the pane dropped on is dragged too", () => {
+    const placement = { mode: "half", path: [0], side: "bottom" } as const;
+    const dragged = [ref("a"), ref("c")];
+    expect(show(placeRefs(row(A, B), placement, dragged))).toBe("(a / c) | b");
+    expect(previewPlacement(row(A, B), placement, dragged, big)).toEqual({
+      x: 0,
+      y: 0.5,
+      w: 0.5,
+      h: 0.5,
+    });
+  });
+
+  it("still shows an outside thread in a full grid when the pane's own was dragged along", () => {
+    const options = { dragged: ["d", "b"], placeable: ["b"] };
+    expect(drop(row(A, B), "b", 1200, 500, options)).toBe("show");
   });
 });
