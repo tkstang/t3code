@@ -358,6 +358,8 @@ it.each([
       .querySelector('[role="separator"][aria-label="Resize panes"]')!
       .getBoundingClientRect();
     const start = { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+    let writes = 0;
+    using _writes = { [Symbol.dispose]: useSplitPanesStore.subscribe(() => (writes += 1)) };
     const end = axis === "row" ? { ...start, x: start.x - 600 } : { ...start, y: 20 };
 
     await press(start);
@@ -371,8 +373,44 @@ it.each([
     // The pane stopped at its floor, and the saved weight is the one on screen.
     await vi.waitFor(() => expect(savedWeights()[0]).toBeCloseTo(floor / total, 2));
     expect(paneBox(refs[0]!)[extent]).toBeCloseTo(floor, -1);
+    expect(writes).toBe(1);
   },
 );
+
+it("a resize saves only its own row or column, and not onto a split that changed meanwhile", async () => {
+  const [a, b, c] = ["a", "b", "c"].map((id) => threadWithHistory(`thread-branch-${id}`, 1));
+  const refs = [a!, b!, c!].map((thread) => scopeThreadRef(ENVIRONMENT_ID, thread.id));
+  using _style = useAppCss();
+  // A is saved at a tenth of the width, which this window raises to its floor.
+  const root: PaneNode = {
+    kind: "branch",
+    axis: "row",
+    children: [
+      { weight: 0.1, node: leaf(refs[0]!) },
+      { weight: 0.9, node: branch("column", [leaf(refs[1]!), leaf(refs[2]!)]) },
+    ],
+  };
+  await using _app = await openSplit([a!, b!, c!], root, refs[0]!, [1400, 900]);
+  await expect.element(page.getByText(`Answer 0 for ${c!.id}.`)).toBeVisible();
+  await vi.waitFor(() => expect(paneBox(refs[0]!).width).toBeCloseTo(320, -1));
+  const across = () =>
+    document.querySelector<HTMLElement>('[role="separator"][aria-orientation="horizontal"]')!;
+
+  pressOn(across(), { key: "ArrowDown" });
+  await vi.waitFor(() => expect(paneBox(refs[1]!).height).toBeGreaterThan(455));
+  expect(savedWeights()).toEqual([0.1, 0.9]);
+
+  const start = centerOf(across());
+  await press(start);
+  await move({ ...start, y: start.y - 80 }, true);
+  await vi.waitFor(() => expect(paneBox(refs[1]!).height).toBeLessThan(400));
+  useSplitPanesStore.getState().removeThread(refs[2]!);
+  await release({ ...start, y: start.y - 80 });
+  await vi.waitFor(() =>
+    expect(document.querySelector('[aria-orientation="horizontal"]')).toBeNull(),
+  );
+  expect(layout()).toBe("a | b");
+});
 
 it("a right-panel shortcut pressed in a secondary pane focuses that pane and acts on its thread", async () => {
   const a = threadWithHistory("thread-keys-a", 1);
@@ -426,8 +464,9 @@ const sidebarRow = (ref: ScopedThreadRef) =>
 /**
  * Drags from `from` with real mouse input to where `to` says, and releases once the screen says the
  * drop would do `expected`: a preview label, or "context" for a composer marked as the target.
+ * `releaseAt` releases somewhere else, with no move there first.
  */
-async function drag(from: Point, to: () => Point, expected: string) {
+async function drag(from: Point, to: () => Point, expected: string, releaseAt?: () => Point) {
   await press(from);
   await move({ x: from.x + 12, y: from.y }, true);
   const end = to();
@@ -439,14 +478,19 @@ async function drag(from: Point, to: () => Point, expected: string) {
     );
     expect(label ?? (composer ? "context" : "nothing")).toBe(expected);
   });
-  await release(end);
+  await release(releaseAt?.() ?? end);
   await vi.waitFor(() => expect(document.querySelector("[data-split-drop-overlay]")).toBeNull());
 }
 
-async function dragRow(ref: ScopedThreadRef, to: () => Point, expected: string) {
+async function dragRow(
+  ref: ScopedThreadRef,
+  to: () => Point,
+  expected: string,
+  releaseAt?: () => Point,
+) {
   await vi.waitFor(() => expect(sidebarRow(ref)).not.toBeNull());
   const box = sidebarRow(ref)!.getBoundingClientRect();
-  await drag({ x: box.left + 60, y: box.top + box.height / 2 }, to, expected);
+  await drag({ x: box.left + 60, y: box.top + box.height / 2 }, to, expected, releaseAt);
 }
 
 const centerOf = (element: Element): Point => {
@@ -472,6 +516,9 @@ it("a thread alone on screen splits toward the edge nearest the drop; its compos
   expect(layout()).toBe("none");
   await vi.waitFor(() => expect(composer().textContent).toContain(b.title));
 
+  // Opening and closing a split around the chat keeps the very same editor, with its selection.
+  const editor = composer().querySelector('[data-testid="composer-editor"]');
+  expect(editor).not.toBeNull();
   const middle = () => main().left + main().width / 2;
   const cases: ReadonlyArray<readonly [string, () => Point, string]> = [
     // 60px past the sidebar is enough.
@@ -488,8 +535,10 @@ it("a thread alone on screen splits toward the edge nearest the drop; its compos
     await dragRow(refs[1]!, to, label);
     await vi.waitFor(() => expect(layout()).toBe(result));
     await expect.element(page.getByText(`Answer 0 for ${b.id}.`)).toBeVisible();
+    expect(editor!.isConnected).toBe(true);
     useSplitPanesStore.setState({ splits: [] });
     await vi.waitFor(() => expect(document.querySelector("[data-split-grid]")).toBeNull());
+    expect(editor!.isConnected).toBe(true);
   }
 });
 
@@ -515,13 +564,20 @@ it("in a split, a drop halves the pane, adds a full row at the very edge, or sho
   await vi.waitFor(() => expect(composerOf(refB).textContent).toContain(c!.title));
   expect(layout()).toBe("a | b");
 
-  await dragRow(refC, above(refB, 100), "Split down");
+  // Aimed at A's composer but released over B: the drop goes by where it was released.
+  await dragRow(refC, () => centerOf(composerOf(refA)), "context", above(refB, 100));
   await vi.waitFor(() => expect(layout()).toBe("a | (b / c)"));
   await expect.element(page.getByText(`Answer 0 for ${c!.id}.`)).toBeVisible();
 
   await dragRow(refD, above(refC, 10), "New row");
   await vi.waitFor(() => expect(layout()).toBe("(a | (b / c)) / d"));
   expect(paneBox(refD).width).toBeCloseTo(grid().getBoundingClientRect().width, 0);
+  // Only a header along the window's top edge drags the window.
+  const headerRegion = (ref: ScopedThreadRef) =>
+    getComputedStyle(
+      document.querySelector(`[data-split-slot="${scopedThreadKey(ref)}"] .drag-region`)!,
+    ).getPropertyValue("-webkit-app-region");
+  expect([refB, refC, refD].map(headerRegion)).toEqual(["drag", "none", "none"]);
 
   // A pane already open moves, dragged by its title; the pane it leaves closes up.
   const title = document.querySelector(`[data-split-pane="${scopedThreadKey(refC)}"] button`)!;
@@ -548,6 +604,15 @@ it("in a split, a drop halves the pane, adds a full row at the very edge, or sho
   };
   await dragRow(refD, middle(refB), "Show here");
   await vi.waitFor(() => expect(layout()).toBe("(c | a | d) / b"));
+
+  // The focused pane moves by the grip over its header.
+  await drag(
+    centerOf(document.querySelector("[data-split-grip]")!),
+    above(refB, 100),
+    "Split down",
+  );
+  await vi.waitFor(() => expect(layout()).toBe("(c | d) / b / a"));
+  expect(app.router.history.location.pathname).toBe(`/${ENVIRONMENT_ID}/${a!.id}`);
 });
 
 it("Option-click opens a sidebar thread in half the pane on screen; a plain click still navigates", async () => {
