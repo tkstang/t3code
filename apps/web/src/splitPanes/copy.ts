@@ -9,4 +9,5 @@ export const SPLIT_COPY = {
   resizePanes: "Resize panes",
   dropToSplit: "Drop to open in split",
   showHere: "Show here",
+  hiddenByFilter: "Hidden by the current filter.",
 } as const;
