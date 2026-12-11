@@ -296,6 +296,20 @@ export function countUnsyncedPullRequests(threads: ReadonlyArray<HomeThread>): n
 }
 
 /**
+ * What the Open pull requests panel may claim. With unsynced links it cannot say there are none,
+ * so the unknown state becomes the empty message; the footer only qualifies a non-empty list.
+ */
+export function openPullRequestsSummary(input: {
+  readonly openCount: number;
+  readonly unsyncedCount: number;
+}): { readonly empty: "none" | "unconfirmed"; readonly footer: boolean } {
+  return {
+    empty: input.unsyncedCount > 0 ? "unconfirmed" : "none",
+    footer: input.openCount > 0 && input.unsyncedCount > 0,
+  };
+}
+
+/**
  * What the badge says about a task's latest run. Scheduled-task status is dispatch status: the
  * server marks a run succeeded once it started the thread or sent the message, whatever the
  * agent then did. A policy block is its own state, never folded into a run result.
