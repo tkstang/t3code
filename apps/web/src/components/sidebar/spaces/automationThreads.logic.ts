@@ -240,6 +240,8 @@ interface SidebarSections<T> {
   readonly workingThreads: ReadonlyArray<T>;
   readonly snoozedThreads: ReadonlyArray<T>;
   readonly settledThreads: ReadonlyArray<T>;
+  /** A fork section above Pinned (tkstang/needs-input-6042), when that branch is merged. */
+  readonly needsInputThreads?: ReadonlyArray<T>;
 }
 
 /**
@@ -274,6 +276,10 @@ export function hideSidebarInboxRows<T, P extends SidebarSections<T>>(
     workingThreads: keep(partition.workingThreads),
     snoozedThreads: keep(partition.snoozedThreads),
     settledThreads: keep(partition.settledThreads),
+    // Hide mode never hides a Needs Input row, but "only automations" and Space scope must.
+    ...(partition.needsInputThreads === undefined
+      ? {}
+      : { needsInputThreads: keep(partition.needsInputThreads) }),
     hiddenInboxCount: counted.size,
   } as P & { readonly hiddenInboxCount: number };
 }
