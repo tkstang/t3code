@@ -3,6 +3,7 @@ import type { KeybindingCommand, ScopedThreadRef } from "@t3tools/contracts";
 import { Navigate, useNavigate } from "@tanstack/react-router";
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
@@ -25,6 +26,7 @@ import { useStableCallback } from "../hooks/useStableCallback";
 import { pinShortcutCommand } from "../keybindings";
 import { cn } from "../lib/utils";
 import { registerCommands } from "../shortcuts/dispatcher";
+import { readThreadShell } from "../state/entities";
 import { buildThreadRouteParams, type ThreadRouteTarget } from "../threadRoutes";
 import {
   enforceMinFraction,
@@ -81,6 +83,8 @@ export function SplitAwareThreadRouteView(props: {
     if (routeForward !== null && routeForward.fromKey !== routeKey) clearRouteForward();
   }, [clearRouteForward, routeForward, routeKey]);
 
+  useOptionClickToSplit(wide && !background ? shownRef : null);
+
   let body: ReactNode;
   if (forwardTo !== null && !background) {
     // The routed pane's thread left its split (archived, deleted or moved): the route goes to the
@@ -92,7 +96,9 @@ export function SplitAwareThreadRouteView(props: {
     body = (
       <>
         <ThreadRouteView target={shownTarget} background={background} />
-        {shownRef !== null && wide && !background ? <SplitDropStrip anchor={shownRef} /> : null}
+        {shownRef !== null && wide && !background ? (
+          <PaneDropZones paneRef={shownRef} index={0} paneCount={1} focused />
+        ) : null}
       </>
     );
   } else {
@@ -204,7 +210,14 @@ function SplitWorkspace(props: {
           ) : (
             <ThreadRouteView target={target} background={background} />
           )}
-          {background ? null : <PaneReplaceDropZone paneRef={routeRef} focused />}
+          {background ? null : (
+            <PaneDropZones
+              paneRef={routeRef}
+              index={focusedIndex}
+              paneCount={split.panes.length}
+              focused
+            />
+          )}
         </div>
         {split.panes.map((paneRef, index) =>
           index === focusedIndex ? null : (
@@ -221,7 +234,14 @@ function SplitWorkspace(props: {
                 onRemove={() => removeThread(paneRef)}
                 onUnsplit={() => dissolve(split.id)}
               />
-              {background ? null : <PaneReplaceDropZone paneRef={paneRef} focused={false} />}
+              {background ? null : (
+                <PaneDropZones
+                  paneRef={paneRef}
+                  index={index}
+                  paneCount={split.panes.length}
+                  focused={false}
+                />
+              )}
             </div>
           ),
         )}
@@ -254,9 +274,6 @@ function SplitWorkspace(props: {
             }}
           />
         ))}
-        {!background && split.panes.length < MAX_SPLIT_PANES ? (
-          <SplitDropStrip anchor={routeRef} inWorkspace />
-        ) : null}
       </div>
     </SidebarInset>
   );
@@ -419,95 +436,158 @@ function SplitResizeHandle(props: {
   );
 }
 
-/** While a sidebar thread is dragged, a strip on the right edge adds it as a new pane. */
-function SplitDropStrip(props: {
-  readonly anchor: ScopedThreadRef;
-  readonly inWorkspace?: boolean;
-}) {
-  const dragging = useThreadContextDragGhost() !== null;
-  return dragging ? <SplitDropStripTarget {...props} /> : null;
+/**
+ * Option-click on a sidebar thread opens it beside the thread on screen, without a drag. The
+ * sidebar gives that click no meaning of its own; a thread already in this split, and a click with
+ * no thread on screen, keep the sidebar's plain click.
+ */
+function useOptionClickToSplit(anchor: ScopedThreadRef | null) {
+  const addPaneBeside = useSplitPanesStore((state) => state.addPaneBeside);
+  const onClick = useStableCallback((event: MouseEvent) => {
+    if (anchor === null || event.button !== 0 || !event.altKey) return;
+    if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (target === null || target.closest("button, a, input") !== null) return;
+    const key = target.closest("[data-sidebar-row]")?.getAttribute("data-sidebar-row");
+    const clicked = key == null ? null : parseScopedThreadKey(key);
+    // Shelf, group and draft rows carry the same attribute; only a listed thread can be a pane.
+    if (clicked === null || readThreadShell(clicked) === null) return;
+    const result = addPaneBeside(anchor, clicked);
+    if (result === "unchanged") return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (result === "full") {
+      toastManager.add({ type: "warning", title: SPLIT_COPY.splitFull });
+    }
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens ahead of the sidebar row's own click, which would navigate
+  useEffect(() => {
+    document.addEventListener("click", onClick, { capture: true });
+    return () => document.removeEventListener("click", onClick, { capture: true });
+  }, [onClick]);
 }
 
-function SplitDropStripTarget(props: {
-  readonly anchor: ScopedThreadRef;
-  readonly inWorkspace?: boolean;
-}) {
-  const { anchor } = props;
-  const ref = useRef<HTMLDivElement>(null);
+interface PaneDropZonesProps {
+  readonly paneRef: ScopedThreadRef;
+  readonly index: number;
+  /** 1 while the thread shows alone. */
+  readonly paneCount: number;
+  readonly focused: boolean;
+}
+
+/**
+ * While a sidebar thread is dragged, the whole chat above its composer takes the drop: its left or
+ * right side opens the thread on that side, and in a split the middle swaps it into the pane. The
+ * composer stays uncovered, so a drop there still attaches the thread as context.
+ */
+function PaneDropZones(props: PaneDropZonesProps) {
+  const dragging = useThreadContextDragGhost() !== null;
+  return dragging ? <PaneDropZonesOverlay {...props} /> : null;
+}
+
+function PaneDropZonesOverlay(props: PaneDropZonesProps) {
+  const { paneRef, index, paneCount, focused } = props;
+  const inSplit = paneCount > 1;
+  const navigate = useNavigate();
+  const overlayRef = useRef<HTMLDivElement>(null);
   const addPaneBeside = useSplitPanesStore((state) => state.addPaneBeside);
-  useThreadContextDrop(
-    ref,
-    anchor.environmentId,
-    `split-add:${scopedThreadKey(anchor)}`,
-    (refs) => {
-      let added = 0;
-      for (const dropped of refs) {
-        const result = addPaneBeside(anchor, toThreadRef(dropped));
-        if (result === "full") break;
-        if (result === "added") added += 1;
-      }
-      if (added < refs.length) {
-        toastManager.add({ type: "warning", title: SPLIT_COPY.droppedPartial(refs.length, added) });
-      }
-    },
-  );
+  const replacePane = useSplitPanesStore((state) => state.replacePane);
+  // Placed from what is on screen when the drag starts, before paint: over the pane in a split,
+  // over the main area when the thread shows alone and upstream owns the container.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- positions the overlay element from the measured chat area and composer before paint
+  useLayoutEffect(() => {
+    const overlay = overlayRef.current;
+    const host = inSplit
+      ? overlay?.parentElement
+      : document.querySelector<HTMLElement>('[data-slot="sidebar-inset"]');
+    if (!overlay || !host) return;
+    const area = host.getBoundingClientRect();
+    const composer = host
+      .querySelector<HTMLElement>('[data-chat-composer-form="true"]')
+      ?.getBoundingClientRect();
+    const bottom = composer && composer.height > 0 ? composer.top - 8 : area.bottom;
+    overlay.style.left = `${inSplit ? 0 : area.left}px`;
+    overlay.style.top = `${inSplit ? 0 : area.top}px`;
+    overlay.style.width = `${area.width}px`;
+    overlay.style.height = `${Math.max(0, bottom - area.top)}px`;
+  }, [inSplit]);
+
+  const openBeside = (refs: ReadonlyArray<ThreadContextDropRef>, at: number) => {
+    let added = 0;
+    for (const dropped of refs) {
+      const result = addPaneBeside(paneRef, toThreadRef(dropped), at + added);
+      if (result === "full") break;
+      if (result === "added") added += 1;
+    }
+    if (added < refs.length) {
+      toastManager.add({ type: "warning", title: SPLIT_COPY.droppedPartial(refs.length, added) });
+    }
+  };
+  const showHere = (refs: ReadonlyArray<ThreadContextDropRef>) => {
+    const first = refs[0];
+    if (first === undefined) return;
+    if (refs.length > 1) {
+      toastManager.add({ type: "warning", title: SPLIT_COPY.showHereTakesOne(refs.length) });
+    }
+    const dropped = toThreadRef(first);
+    replacePane(paneRef, dropped);
+    // The routed thread left the split, so the route follows the pane it was in.
+    if (focused) {
+      void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(dropped) });
+    }
+  };
+  const canAdd = paneCount < MAX_SPLIT_PANES;
   return (
     <div
-      ref={ref}
-      {...threadContextDropTargetProps()}
-      className={cn(
-        props.inWorkspace ? "absolute" : "fixed",
-        "inset-y-0 right-0 z-50 flex w-24 items-center justify-center border-l-2 border-dashed border-primary/50 bg-primary/5 text-center text-xs font-medium text-primary backdrop-blur-sm data-[thread-context-over=true]:bg-primary/20",
-      )}
-      style={{ order: 999 }}
+      ref={overlayRef}
+      data-split-drop-zones
+      className={cn("z-50 flex gap-1 p-1", inSplit ? "absolute" : "fixed")}
     >
-      {SPLIT_COPY.dropToSplit}
+      {canAdd ? (
+        <DropZone
+          paneRef={paneRef}
+          zone="left"
+          label={SPLIT_COPY.dropLeft}
+          onDrop={(refs) => openBeside(refs, index)}
+        />
+      ) : null}
+      {inSplit ? (
+        <DropZone paneRef={paneRef} zone="here" label={SPLIT_COPY.showHere} onDrop={showHere} />
+      ) : null}
+      {canAdd ? (
+        <DropZone
+          paneRef={paneRef}
+          zone="right"
+          label={SPLIT_COPY.dropRight}
+          onDrop={(refs) => openBeside(refs, index + 1)}
+        />
+      ) : null}
     </div>
   );
 }
 
-/** While a sidebar thread is dragged, the top of a pane swaps in the dragged thread. */
-function PaneReplaceDropZone(props: {
+function DropZone(props: {
   readonly paneRef: ScopedThreadRef;
-  readonly focused: boolean;
+  readonly zone: "left" | "here" | "right";
+  readonly label: string;
+  readonly onDrop: (refs: ReadonlyArray<ThreadContextDropRef>) => void;
 }) {
-  const dragging = useThreadContextDragGhost() !== null;
-  return dragging ? <PaneReplaceDropZoneTarget {...props} /> : null;
-}
-
-function PaneReplaceDropZoneTarget(props: {
-  readonly paneRef: ScopedThreadRef;
-  readonly focused: boolean;
-}) {
-  const { paneRef, focused } = props;
-  const navigate = useNavigate();
+  const { paneRef, zone, label, onDrop } = props;
   const ref = useRef<HTMLDivElement>(null);
-  const replacePane = useSplitPanesStore((state) => state.replacePane);
   useThreadContextDrop(
     ref,
     paneRef.environmentId,
-    `split-replace:${scopedThreadKey(paneRef)}`,
-    (refs) => {
-      const first = refs[0];
-      if (first === undefined) return;
-      if (refs.length > 1) {
-        toastManager.add({ type: "warning", title: SPLIT_COPY.showHereTakesOne(refs.length) });
-      }
-      const dropped = toThreadRef(first);
-      replacePane(paneRef, dropped);
-      // The routed thread left the split, so the route follows the pane it was in.
-      if (focused) {
-        void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(dropped) });
-      }
-    },
+    `split-${zone}:${scopedThreadKey(paneRef)}`,
+    onDrop,
   );
   return (
     <div
       ref={ref}
       {...threadContextDropTargetProps()}
-      className="absolute inset-x-2 top-12 z-40 flex h-1/4 items-center justify-center rounded-lg border-2 border-dashed border-primary/50 bg-background/70 text-xs font-medium text-primary backdrop-blur-sm data-[thread-context-over=true]:bg-primary/20"
+      data-split-drop-zone={zone}
+      className="flex min-w-0 flex-1 items-center justify-center rounded-lg border-2 border-dashed border-primary/30 bg-primary/5 p-1 text-center text-xs font-medium text-primary data-[thread-context-over=true]:border-primary data-[thread-context-over=true]:bg-primary/20"
     >
-      {SPLIT_COPY.showHere}
+      {label}
     </div>
   );
 }
