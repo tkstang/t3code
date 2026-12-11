@@ -28,7 +28,9 @@ import {
 import { render } from "../../test/render";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts";
+import { panesOf } from "./splitPanes.logic";
 import { useSplitPanesStore } from "./splitPanesStore";
+import { leaf, type PaneNode } from "./splitTree";
 
 // The socket is the only fake layer.
 vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
@@ -44,6 +46,15 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   ...(await original()),
   trackRpcRequestSent: () => {},
 }));
+
+const branch = (axis: "row" | "column", nodes: ReadonlyArray<PaneNode>): PaneNode => ({
+  kind: "branch",
+  axis,
+  children: nodes.map((node) => ({ weight: 1 / nodes.length, node })),
+});
+const rowOf = (refs: ReadonlyArray<ScopedThreadRef>) => branch("row", refs.map(leaf));
+const saveSplit = (root: PaneNode) =>
+  useSplitPanesStore.setState({ splits: [{ id: "split", root }] });
 
 const embeddedPane = (threadId: string) =>
   document.querySelector<HTMLElement>(`[data-side-chat-pane="${threadId}"]`);
@@ -61,7 +72,7 @@ it("a saved split follows the route, keeps composers apart and gives other threa
   });
   const refA = scopeThreadRef(ENVIRONMENT_ID, a.id);
   const refB = scopeThreadRef(ENVIRONMENT_ID, b.id);
-  expect(useSplitPanesStore.getState().addPaneBeside(refA, refB)).toBe("added");
+  saveSplit(rowOf([refA, refB]));
 
   const router = getRouter(createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${a.id}`] }));
   await router.load();
@@ -117,10 +128,10 @@ async function typeInto(threadId: string, text: string) {
   await cdp().send("Input.insertText", { text });
 }
 
-/** Opens the app on `route` with one saved split of `panes`, all threads served live. */
+/** Opens the app on `route` with `saved`, if any, as the one split; all threads are served live. */
 async function openSplit(
   threads: ReadonlyArray<Parameters<typeof installFakeEnvironment>[0][number]>,
-  panes: ReadonlyArray<ScopedThreadRef>,
+  saved: PaneNode | null,
   route: ScopedThreadRef,
   viewport: readonly [number, number] = [1600, 900],
   options?: Parameters<typeof installFakeEnvironment>[1],
@@ -131,9 +142,7 @@ async function openSplit(
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
-  for (const pane of panes.slice(1)) {
-    expect(useSplitPanesStore.getState().addPaneBeside(panes[0]!, pane)).toBe("added");
-  }
+  if (saved !== null) saveSplit(saved);
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${route.environmentId}/${route.threadId}`] }),
   );
@@ -160,7 +169,7 @@ it("Mod+S in one of several embedded panes stashes that pane's draft only", asyn
       removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
     },
   };
-  await using _app = await openSplit([a, b!, c!], refs, refs[0]!);
+  await using _app = await openSplit([a, b!, c!], rowOf(refs), refs[0]!);
   await expect.element(page.getByText(`Answer 0 for ${c!.id}.`)).toBeVisible();
 
   await typeInto(c!.id, "draft for c");
@@ -182,7 +191,7 @@ it("closing the command palette opened in a secondary pane gives focus back to t
   const a = threadWithHistory("thread-palette-a", 1);
   const b = threadWithHistory("thread-palette-b", 1);
   const refs = [a, b].map((thread) => scopeThreadRef(ENVIRONMENT_ID, thread.id));
-  await using _app = await openSplit([a, b], refs, refs[0]!);
+  await using _app = await openSplit([a, b], rowOf(refs), refs[0]!);
   await expect.element(page.getByText(`Answer 0 for ${b.id}.`)).toBeVisible();
   await userEvent.click(editorIn(b.id)!);
   expect(document.activeElement?.closest(`[data-side-chat-pane="${b.id}"]`)).not.toBeNull();
@@ -202,7 +211,7 @@ it("a deleted routed thread hands the route to the pane beside it and leaves the
   const b = threadWithHistory("thread-gone-b", 1);
   const c = threadWithHistory("thread-gone-c", 1);
   const refs = [a, b, c].map((thread) => scopeThreadRef(ENVIRONMENT_ID, thread.id));
-  await using app = await openSplit([a, b, c], refs, refs[0]!);
+  await using app = await openSplit([a, b, c], rowOf(refs), refs[0]!);
 
   await vi.waitFor(() =>
     expect(app.router.history.location.pathname).toBe(`/${ENVIRONMENT_ID}/${b.id}`),
@@ -210,9 +219,7 @@ it("a deleted routed thread hands the route to the pane beside it and leaves the
   await expect.element(page.getByText(`Answer 0 for ${c.id}.`)).toBeVisible();
   expect(embeddedPane(c.id)).not.toBeNull();
   await vi.waitFor(() =>
-    expect(useSplitPanesStore.getState().splits.map((split) => split.panes)).toEqual([
-      [refs[1], refs[2]],
-    ]),
+    expect(useSplitPanesStore.getState().splits.map(panesOf)).toEqual([[refs[1], refs[2]]]),
   );
 });
 
@@ -221,7 +228,7 @@ it("a routed thread deleted under Settings leaves the modal open and forwards on
   const b = threadWithHistory("thread-modal-b", 1);
   const c = threadWithHistory("thread-modal-c", 1);
   const refs = [a, b, c].map((thread) => scopeThreadRef(ENVIRONMENT_ID, thread.id));
-  await using app = await openSplit([a, b, c], refs, refs[0]!);
+  await using app = await openSplit([a, b, c], rowOf(refs), refs[0]!);
   await expect.element(page.getByText(`Answer 0 for ${b.id}.`)).toBeVisible();
   await app.router.navigate({ to: "/settings/appearance" });
   await vi.waitFor(() => expect(app.router.history.location.pathname).toBe("/settings/appearance"));
@@ -229,9 +236,7 @@ it("a routed thread deleted under Settings leaves the modal open and forwards on
   // The server deletes A while Settings covers the split.
   deleteFakeThread(a.id);
   await vi.waitFor(() =>
-    expect(useSplitPanesStore.getState().splits.map((split) => split.panes)).toEqual([
-      [refs[1], refs[2]],
-    ]),
+    expect(useSplitPanesStore.getState().splits.map(panesOf)).toEqual([[refs[1], refs[2]]]),
   );
   // Underneath, B now leads the split with C beside it; the modal's route was not replaced.
   await vi.waitFor(() => {
@@ -256,102 +261,124 @@ function useAppCss(): Disposable {
   return { [Symbol.dispose]: () => style.remove() };
 }
 
+const grid = () => document.querySelector<HTMLElement>("[data-split-grid]")!;
+const paneBox = (ref: ScopedThreadRef) =>
+  document.querySelector(`[data-split-slot="${scopedThreadKey(ref)}"]`)!.getBoundingClientRect();
+const savedRoot = () => useSplitPanesStore.getState().splits[0]?.root;
+const savedWeights = () => {
+  const root = savedRoot();
+  return root?.kind === "branch" ? root.children.map((child) => child.weight) : [];
+};
+/** The saved layout as text: `a | (b / c)` is a beside a column of b over c. */
+const layout = (node: PaneNode | undefined = savedRoot()): string =>
+  node === undefined
+    ? "none"
+    : node.kind === "leaf"
+      ? node.ref.threadId.split("-").at(-1)!
+      : node.children
+          .map((child) =>
+            child.node.kind === "leaf" ? layout(child.node) : `(${layout(child.node)})`,
+          )
+          .join(node.axis === "row" ? " | " : " / ");
+
+interface Point {
+  readonly x: number;
+  readonly y: number;
+}
+const mouse = (type: "mouseMoved" | "mousePressed" | "mouseReleased", at: Point, held: boolean) =>
+  cdp().send("Input.dispatchMouseEvent", {
+    type,
+    ...at,
+    ...(held || type === "mouseReleased" ? { button: "left" } : {}),
+    ...(held ? { buttons: 1 } : {}),
+    ...(type === "mouseMoved" ? {} : { clickCount: 1 }),
+  });
+const move = (at: Point, held: boolean) => mouse("mouseMoved", at, held);
+const press = async (at: Point) => {
+  await move(at, false);
+  await mouse("mousePressed", at, true);
+};
+const release = (at: Point) => mouse("mouseReleased", at, false);
+
 it("resizing keeps a pane drawn at its floor from a narrower saved ratio, and reset needs room", async () => {
   const [a, b, c] = ["thread-floor-a", "thread-floor-b", "thread-floor-c"].map((id) =>
     threadWithHistory(id, 1),
   ) as [ReturnType<typeof threadWithHistory>, ...ReturnType<typeof threadWithHistory>[]];
   const refs = [a, b!, c!].map((thread) => scopeThreadRef(ENVIRONMENT_ID, thread.id));
   using _style = useAppCss();
-  await using _app = await openSplit([a, b!, c!], refs, refs[0]!, [1600, 900]);
+  await using _app = await openSplit([a, b!, c!], rowOf(refs), refs[0]!, [1600, 900]);
   await expect.element(page.getByText(`Answer 0 for ${c!.id}.`)).toBeVisible();
-  const store = useSplitPanesStore.getState();
-  const splitId = store.splits[0]!.id;
   // Saved on a wider row: C's share is below what this row needs for 320px.
-  store.setRatios(splitId, [0.5, 0.32, 0.18]);
-  const saved = () => useSplitPanesStore.getState().splits[0]!.ratios;
+  const weights = [0.5, 0.32, 0.18];
+  saveSplit({
+    kind: "branch",
+    axis: "row",
+    children: refs.map((ref, i) => ({ weight: weights[i]!, node: leaf(ref) })),
+  });
   const separators = () =>
     document.querySelectorAll<HTMLElement>('[role="separator"][aria-label="Resize panes"]');
-  const width = separators()[0]!.parentElement!.getBoundingClientRect().width;
+  const width = grid().getBoundingClientRect().width;
   expect(0.18 * width).toBeLessThan(320);
   expect(3 * 320).toBeLessThan(width);
   // The row draws C at its 320px floor, wider than its saved share.
-  const paneC = () => document.querySelector<HTMLElement>('[data-split-pane-slot="2"]')!;
-  await vi.waitFor(() => expect(paneC().getBoundingClientRect().width).toBeCloseTo(320, -1));
+  const paneC = () => paneBox(refs[2]!);
+  await vi.waitFor(() => expect(paneC().width).toBeCloseTo(320, -1));
 
   // A keyboard step on the A/B divider saves C at its floor, not at the 0.18 it was saved at.
   pressOn(separators()[0]!, { key: "ArrowRight" });
-  await vi.waitFor(() => expect(saved()[2]).toBeGreaterThanOrEqual(320 / width - 0.005));
+  await vi.waitFor(() => expect(savedWeights()[2]).toBeGreaterThanOrEqual(320 / width - 0.005));
 
   // Too narrow for three 320px panes: double-click reset leaves the saved ratios alone.
   await page.viewport(900, 800);
   await vi.waitFor(() =>
-    expect(separators()[0]!.parentElement!.getBoundingClientRect().width).toBeLessThan(960),
+    expect(grid().parentElement!.getBoundingClientRect().width).toBeLessThan(960),
   );
-  const before = saved();
+  await vi.waitFor(() => expect(grid().getBoundingClientRect().width).toBe(960));
+  const before = savedWeights();
   // React handles the event, and the store write it would make, synchronously.
   separators()[0]!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
-  expect(saved()).toEqual(before);
+  expect(savedWeights()).toEqual(before);
 });
 
-it("dragging a divider stops at a width the pane can draw and saves once, on release", async () => {
-  const a = threadWithHistory("thread-drag-a", 1);
-  const b = threadWithHistory("thread-drag-b", 1);
-  const refs = [a, b].map((thread) => scopeThreadRef(ENVIRONMENT_ID, thread.id));
-  using _style = useAppCss();
-  await using _app = await openSplit([a, b], refs, refs[0]!, [1200, 800]);
-  await expect.element(page.getByText(`Answer 0 for ${b.id}.`)).toBeVisible();
-  const separator = document.querySelector<HTMLElement>(
-    '[role="separator"][aria-label="Resize panes"]',
-  )!;
-  const row = separator.parentElement!;
-  const width = row.getBoundingClientRect().width;
-  const saved = () => useSplitPanesStore.getState().splits[0]!.ratios;
-  const before = saved();
-  const box = separator.getBoundingClientRect();
-  const y = box.top + box.height / 2;
-  let x = box.left + box.width / 2;
-  await cdp().send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
-  await cdp().send("Input.dispatchMouseEvent", {
-    type: "mousePressed",
-    x,
-    y,
-    button: "left",
-    buttons: 1,
-    clickCount: 1,
-  });
-  for (let step = 0; step < 10; step += 1) {
-    x -= 60;
-    await cdp().send("Input.dispatchMouseEvent", {
-      type: "mouseMoved",
-      x,
-      y,
-      button: "left",
-      buttons: 1,
-    });
-  }
-  // Mid-drag the panes follow the pointer, but nothing is saved yet.
-  const routed = document.querySelector<HTMLElement>('[data-split-pane-focused="true"]')!;
-  await vi.waitFor(() => expect(routed.getBoundingClientRect().width).toBeLessThan(width / 2 - 50));
-  expect(saved()).toEqual(before);
-  await cdp().send("Input.dispatchMouseEvent", {
-    type: "mouseReleased",
-    x,
-    y,
-    button: "left",
-    clickCount: 1,
-  });
+it.each([
+  { axis: "row", extent: "width", floor: 320 },
+  { axis: "column", extent: "height", floor: 240 },
+] as const)(
+  "dragging a $axis divider stops at a $extent the pane can draw and saves once, on release",
+  async ({ axis, extent, floor }) => {
+    const a = threadWithHistory(`thread-drag-${axis}-a`, 1);
+    const b = threadWithHistory(`thread-drag-${axis}-b`, 1);
+    const refs = [a, b].map((thread) => scopeThreadRef(ENVIRONMENT_ID, thread.id));
+    using _style = useAppCss();
+    await using _app = await openSplit([a, b], branch(axis, refs.map(leaf)), refs[0]!, [1200, 900]);
+    await expect.element(page.getByText(`Answer 0 for ${b.id}.`)).toBeVisible();
+    const total = grid().getBoundingClientRect()[extent];
+    const before = savedWeights();
+    const box = document
+      .querySelector('[role="separator"][aria-label="Resize panes"]')!
+      .getBoundingClientRect();
+    const start = { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+    const end = axis === "row" ? { ...start, x: start.x - 600 } : { ...start, y: 20 };
 
-  await vi.waitFor(() => expect(saved()).not.toEqual(before));
-  // The pane stopped at its 320px floor, and the saved ratio is the one on screen.
-  expect(saved()[0]).toBeCloseTo(320 / width, 2);
-  expect(routed.getBoundingClientRect().width).toBeCloseTo(320, -1);
-});
+    await press(start);
+    await move({ x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 }, true);
+    await move(end, true);
+    // Mid-drag the panes follow the pointer, but nothing is saved yet.
+    await vi.waitFor(() => expect(paneBox(refs[0]!)[extent]).toBeLessThan(total / 2 - 50));
+    expect(savedWeights()).toEqual(before);
+    await release(end);
+
+    // The pane stopped at its floor, and the saved weight is the one on screen.
+    await vi.waitFor(() => expect(savedWeights()[0]).toBeCloseTo(floor / total, 2));
+    expect(paneBox(refs[0]!)[extent]).toBeCloseTo(floor, -1);
+  },
+);
 
 it("a right-panel shortcut pressed in a secondary pane focuses that pane and acts on its thread", async () => {
   const a = threadWithHistory("thread-keys-a", 1);
   const b = threadWithHistory("thread-keys-b", 1);
   const refs = [a, b].map((thread) => scopeThreadRef(ENVIRONMENT_ID, thread.id));
-  await using app = await openSplit([a, b], refs, refs[0]!);
+  await using app = await openSplit([a, b], rowOf(refs), refs[0]!);
   using _panels = { [Symbol.dispose]: () => useRightPanelStore.setState({ byThreadKey: {} }) };
   await expect.element(page.getByText(`Answer 0 for ${b.id}.`)).toBeVisible();
   const isOpen = (ref: ScopedThreadRef) =>
@@ -377,7 +404,7 @@ it("a route-owned shortcut bound only in editable focus still runs after its pan
       rule.command === "rightPanel.toggle" ? { ...rule, when: "editableFocus" } : rule,
     ),
   );
-  await using app = await openSplit([a, b], refs, refs[0]!, [1600, 900], { keybindings });
+  await using app = await openSplit([a, b], rowOf(refs), refs[0]!, [1600, 900], { keybindings });
   using _panels = { [Symbol.dispose]: () => useRightPanelStore.setState({ byThreadKey: {} }) };
   await expect.element(page.getByText(`Answer 0 for ${b.id}.`)).toBeVisible();
   const isOpen = (ref: ScopedThreadRef) =>
@@ -395,85 +422,155 @@ it("a route-owned shortcut bound only in editable focus still runs after its pan
 
 const sidebarRow = (ref: ScopedThreadRef) =>
   document.querySelector<HTMLElement>(`[data-sidebar-row="${scopedThreadKey(ref)}"]`);
-const panes = () => useSplitPanesStore.getState().splits.map((split) => split.panes);
 
-/** Drags a sidebar thread with real mouse input to where `to` says, then releases. */
-async function dragRowTo(ref: ScopedThreadRef, to: () => { x: number; y: number }) {
-  await vi.waitFor(() => expect(sidebarRow(ref)).not.toBeNull());
-  const box = sidebarRow(ref)!.getBoundingClientRect();
-  const y = box.top + box.height / 2;
-  const mouse = { button: "left", buttons: 1 } as const;
-  const at = (x: number, top: number) => ({ type: "mouseMoved" as const, x, y: top });
-  await cdp().send("Input.dispatchMouseEvent", at(box.left + 60, y));
-  await cdp().send("Input.dispatchMouseEvent", {
-    ...at(box.left + 60, y),
-    ...mouse,
-    type: "mousePressed",
-    clickCount: 1,
-  });
-  // Just past the sidebar's edge, the zones are already there to aim at.
-  await cdp().send("Input.dispatchMouseEvent", { ...at(box.left + 80, y), ...mouse });
-  await cdp().send("Input.dispatchMouseEvent", { ...at(box.right + 60, y), ...mouse });
-  await vi.waitFor(() => expect(document.querySelector("[data-split-drop-zones]")).not.toBeNull());
+/**
+ * Drags from `from` with real mouse input to where `to` says, and releases once the screen says the
+ * drop would do `expected`: a preview label, or "context" for a composer marked as the target.
+ */
+async function drag(from: Point, to: () => Point, expected: string) {
+  await press(from);
+  await move({ x: from.x + 12, y: from.y }, true);
   const end = to();
-  await cdp().send("Input.dispatchMouseEvent", { ...at(end.x, end.y), ...mouse });
-  await cdp().send("Input.dispatchMouseEvent", {
-    ...at(end.x, end.y),
-    type: "mouseReleased",
-    button: "left",
-    clickCount: 1,
+  await move(end, true);
+  await vi.waitFor(() => {
+    const label = document.querySelector("[data-split-drop-preview]")?.textContent;
+    const composer = document.querySelector(
+      '[data-chat-composer-form="true"][data-thread-context-over="true"]',
+    );
+    expect(label ?? (composer ? "context" : "nothing")).toBe(expected);
   });
+  await release(end);
+  await vi.waitFor(() => expect(document.querySelector("[data-split-drop-overlay]")).toBeNull());
 }
 
-it("a sidebar thread dropped anywhere on the chat opens on that side, and on the composer does not", async () => {
-  const [a, b, c] = ["thread-drop-a", "thread-drop-b", "thread-drop-c"].map((id) =>
-    threadWithHistory(id, 1),
-  ) as [ReturnType<typeof threadWithHistory>, ...ReturnType<typeof threadWithHistory>[]];
-  const refs = [a, b!, c!].map((thread) => scopeThreadRef(ENVIRONMENT_ID, thread.id));
+async function dragRow(ref: ScopedThreadRef, to: () => Point, expected: string) {
+  await vi.waitFor(() => expect(sidebarRow(ref)).not.toBeNull());
+  const box = sidebarRow(ref)!.getBoundingClientRect();
+  await drag({ x: box.left + 60, y: box.top + box.height / 2 }, to, expected);
+}
+
+const centerOf = (element: Element): Point => {
+  const box = element.getBoundingClientRect();
+  return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+};
+const composerOf = (ref: ScopedThreadRef) =>
+  document.querySelector(
+    `[data-split-slot="${scopedThreadKey(ref)}"] [data-chat-composer-form="true"]`,
+  )!;
+
+it("a thread alone on screen splits toward the edge nearest the drop; its composer takes context", async () => {
+  const a = threadWithHistory("thread-drop-a", 1);
+  const b = threadWithHistory("thread-drop-b", 1);
+  const refs = [a, b].map((thread) => scopeThreadRef(ENVIRONMENT_ID, thread.id));
   using _style = useAppCss();
-  await using _app = await openSplit([a, b!, c!], [], refs[0]!, [1400, 900]);
+  await using _app = await openSplit([a, b], null, refs[0]!, [1400, 900]);
   await expect.element(page.getByText(`Answer 0 for ${a.id}.`)).toBeVisible();
   const main = () => document.querySelector('[data-slot="sidebar-inset"]')!.getBoundingClientRect();
+  const composer = () => document.querySelector('[data-chat-composer-form="true"]')!;
 
-  // The composer still takes the thread as context.
-  await dragRowTo(refs[1]!, () => {
-    const form = document
-      .querySelector('[data-chat-composer-form="true"]')!
-      .getBoundingClientRect();
-    return { x: form.left + form.width / 2, y: form.top + form.height / 2 };
-  });
-  expect(panes()).toEqual([]);
+  await dragRow(refs[1]!, () => centerOf(composer()), "context");
+  expect(layout()).toBe("none");
+  await vi.waitFor(() => expect(composer().textContent).toContain(b.title));
 
-  // 60px past the sidebar is enough to open B on the left.
-  await dragRowTo(refs[1]!, () => ({ x: main().left + 60, y: 300 }));
-  await vi.waitFor(() => expect(panes()).toEqual([[refs[1], refs[0]]]));
-  await expect.element(page.getByText(`Answer 0 for ${b!.id}.`)).toBeVisible();
-
-  // In the split, the right side of the first pane opens C between the two.
-  await dragRowTo(refs[2]!, () => {
-    const first = document.querySelector('[data-split-pane-slot="0"]')!.getBoundingClientRect();
-    return { x: first.right - 40, y: 300 };
-  });
-  await vi.waitFor(() => expect(panes()).toEqual([[refs[1], refs[2], refs[0]]]));
+  const middle = () => main().left + main().width / 2;
+  const cases: ReadonlyArray<readonly [string, () => Point, string]> = [
+    // 60px past the sidebar is enough.
+    ["Split left", () => ({ x: main().left + 60, y: 400 }), "b | a"],
+    ["Split right", () => ({ x: main().right - 200, y: 400 }), "a | b"],
+    ["Split up", () => ({ x: middle(), y: 120 }), "b / a"],
+    [
+      "Split down",
+      () => ({ x: middle(), y: composer().getBoundingClientRect().top - 60 }),
+      "a / b",
+    ],
+  ];
+  for (const [label, to, result] of cases) {
+    await dragRow(refs[1]!, to, label);
+    await vi.waitFor(() => expect(layout()).toBe(result));
+    await expect.element(page.getByText(`Answer 0 for ${b.id}.`)).toBeVisible();
+    useSplitPanesStore.setState({ splits: [] });
+    await vi.waitFor(() => expect(document.querySelector("[data-split-grid]")).toBeNull());
+  }
 });
 
-it("Option-click opens a sidebar thread beside the one on screen; a plain click still navigates", async () => {
-  const a = threadWithHistory("thread-alt-a", 1);
-  const b = threadWithHistory("thread-alt-b", 1);
-  const refs = [a, b].map((thread) => scopeThreadRef(ENVIRONMENT_ID, thread.id));
-  await using app = await openSplit([a, b], [], refs[0]!);
-  await expect.element(page.getByText(`Answer 0 for ${a.id}.`)).toBeVisible();
+it("in a split, a drop halves the pane, adds a full row at the very edge, or shows there", async () => {
+  const [a, b, c, d] = ["a", "b", "c", "d"].map((id) => threadWithHistory(`thread-grid-${id}`, 1));
+  const refs = [a!, b!, c!, d!].map((thread) => scopeThreadRef(ENVIRONMENT_ID, thread.id));
+  const [refA, refB, refC, refD] = refs as [
+    ScopedThreadRef,
+    ScopedThreadRef,
+    ScopedThreadRef,
+    ScopedThreadRef,
+  ];
+  using _style = useAppCss();
+  await using app = await openSplit([a!, b!, c!, d!], rowOf([refA, refB]), refA, [1800, 1200]);
+  await expect.element(page.getByText(`Answer 0 for ${b!.id}.`)).toBeVisible();
+  const above = (ref: ScopedThreadRef, px: number) => () => ({
+    x: centerOf(composerOf(ref)).x,
+    y: composerOf(ref).getBoundingClientRect().top - px,
+  });
+
+  // Over another pane's composer the thread attaches there.
+  await dragRow(refC, () => centerOf(composerOf(refB)), "context");
+  await vi.waitFor(() => expect(composerOf(refB).textContent).toContain(c!.title));
+  expect(layout()).toBe("a | b");
+
+  await dragRow(refC, above(refB, 100), "Split down");
+  await vi.waitFor(() => expect(layout()).toBe("a | (b / c)"));
+  await expect.element(page.getByText(`Answer 0 for ${c!.id}.`)).toBeVisible();
+
+  await dragRow(refD, above(refC, 10), "New row");
+  await vi.waitFor(() => expect(layout()).toBe("(a | (b / c)) / d"));
+  expect(paneBox(refD).width).toBeCloseTo(grid().getBoundingClientRect().width, 0);
+
+  // A pane already open moves, dragged by its title; the pane it leaves closes up.
+  const title = document.querySelector(`[data-split-pane="${scopedThreadKey(refC)}"] button`)!;
+  const left = () => {
+    const box = paneBox(refA);
+    // One band in: a column of this row. At the very edge it would be as tall as the whole grid.
+    return { x: box.left + 45, y: box.top + box.height / 2 };
+  };
+  await drag(
+    { ...centerOf(title), x: title.getBoundingClientRect().left + 20 },
+    left,
+    "New column",
+  );
+  await vi.waitFor(() => expect(layout()).toBe("(c | a | b) / d"));
+  expect(app.router.history.location.pathname).toBe(`/${ENVIRONMENT_ID}/${a!.id}`);
+
+  // The middle of a pane swaps two open threads.
+  const middle = (ref: ScopedThreadRef) => () => {
+    const box = paneBox(ref);
+    return {
+      x: box.left + box.width / 2,
+      y: (box.top + composerOf(ref).getBoundingClientRect().top) / 2,
+    };
+  };
+  await dragRow(refD, middle(refB), "Show here");
+  await vi.waitFor(() => expect(layout()).toBe("(c | a | d) / b"));
+});
+
+it("Option-click opens a sidebar thread in half the pane on screen; a plain click still navigates", async () => {
+  const [a, b, c] = ["a", "b", "c"].map((id) => threadWithHistory(`thread-alt-${id}`, 1));
+  const refs = [a!, b!, c!].map((thread) => scopeThreadRef(ENVIRONMENT_ID, thread.id));
+  using _style = useAppCss();
+  await using app = await openSplit([a!, b!, c!], null, refs[0]!);
+  await expect.element(page.getByText(`Answer 0 for ${a!.id}.`)).toBeVisible();
   await vi.waitFor(() => expect(sidebarRow(refs[1]!)).not.toBeNull());
 
   await userEvent.click(sidebarRow(refs[1]!)!, { modifiers: ["Alt"] });
-  await vi.waitFor(() => expect(panes()).toEqual([[refs[0], refs[1]]]));
-  expect(app.router.history.location.pathname).toBe(`/${ENVIRONMENT_ID}/${a.id}`);
-  await vi.waitFor(() => expect(embeddedPane(b.id)).not.toBeNull());
+  await vi.waitFor(() => expect(layout()).toBe("a | b"));
+  expect(app.router.history.location.pathname).toBe(`/${ENVIRONMENT_ID}/${a!.id}`);
+  await vi.waitFor(() => expect(embeddedPane(b!.id)).not.toBeNull());
+
+  // A's pane is now taller than it is wide, so the next one goes below it.
+  await userEvent.click(sidebarRow(refs[2]!)!, { modifiers: ["Alt"] });
+  await vi.waitFor(() => expect(layout()).toBe("(a / c) | b"));
 
   // Already in the split: the click is the sidebar's, which focuses B's pane.
   await userEvent.click(sidebarRow(refs[1]!)!, { modifiers: ["Alt"] });
   await vi.waitFor(() =>
-    expect(app.router.history.location.pathname).toBe(`/${ENVIRONMENT_ID}/${b.id}`),
+    expect(app.router.history.location.pathname).toBe(`/${ENVIRONMENT_ID}/${b!.id}`),
   );
-  expect(panes()).toEqual([[refs[0], refs[1]]]);
+  expect(layout()).toBe("(a / c) | b");
 });
