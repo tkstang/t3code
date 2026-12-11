@@ -6,6 +6,7 @@ import {
   sanitizeSidebarSpacesState,
   type AutomationFilterMode,
   type SidebarSpace,
+  type SidebarSpaceSelection,
   type SidebarSpacesState,
 } from "./sidebarSpaces.logic";
 
@@ -33,6 +34,7 @@ function write(state: SidebarSpacesState) {
       SIDEBAR_SPACES_STORAGE_KEY,
       JSON.stringify({
         spaces: state.spaces,
+        selection: state.selection,
         automationFilter: state.automationFilter,
         hideAgentLaunched: state.hideAgentLaunched,
         swipeEnabled: state.swipeEnabled,
@@ -46,6 +48,8 @@ interface SidebarSpacesStore extends SidebarSpacesState {
   updateSpaceKeys: (id: string, projectKeys: ReadonlyArray<string>) => void;
   renameSpace: (id: string, name: string) => void;
   removeSpace: (id: string) => void;
+  /** Record the picked Space and the scope keys written for it; null for All or a manual filter. */
+  setSelection: (selection: SidebarSpaceSelection | null) => void;
   moveSpace: (id: string, direction: -1 | 1) => void;
   setAutomationFilter: (mode: AutomationFilterMode) => void;
   setHideAgentLaunched: (value: boolean) => void;
@@ -79,7 +83,12 @@ export const useSidebarSpacesStore = create<SidebarSpacesStore>((set, get) => ({
         space.id === id && name.trim() !== "" ? { ...space, name: name.trim() } : space,
       ),
     })),
-  removeSpace: (id) => set((state) => ({ spaces: state.spaces.filter((s) => s.id !== id) })),
+  removeSpace: (id) =>
+    set((state) => ({
+      spaces: state.spaces.filter((s) => s.id !== id),
+      selection: state.selection?.spaceId === id ? null : state.selection,
+    })),
+  setSelection: (selection) => set({ selection }),
   moveSpace: (id, direction) =>
     set((state) => {
       const index = state.spaces.findIndex((space) => space.id === id);
