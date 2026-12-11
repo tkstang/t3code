@@ -9,6 +9,7 @@ import {
   dissolveSplit,
   EMPTY_SPLIT_PANES_STATE,
   findSplitForThread,
+  panesOf,
   reconcileSplits,
   routeSurvivor,
   type PaneLifecycleVerdict,
@@ -33,7 +34,8 @@ interface SplitPanesStore extends SplitPanesState {
   readonly routeForward: RouteForward | null;
   /**
    * Not persisted: the pane shown alone over its split, which stays saved. It counts while its
-   * thread is the routed one, and ends when another pane of the split takes the route.
+   * thread is the routed one. It ends when another pane of the split takes the route, when the
+   * split takes in a thread, and when the pane is no longer in a split.
    */
   readonly expandedKey: string | null;
   setExpanded: (ref: ScopedThreadRef | null) => void;
@@ -57,6 +59,12 @@ interface SplitPanesStore extends SplitPanesState {
   dissolve: (splitId: string) => void;
 }
 
+/** `expandedKey` while its pane is still in one of `splits`. */
+const keptExpansion = (expandedKey: string | null, splits: SplitPanesState["splits"]) =>
+  splits.some((split) => panesOf(split).some((pane) => scopedThreadKey(pane) === expandedKey))
+    ? expandedKey
+    : null;
+
 /** Saved splits, per browser profile. Client-only: nothing here reaches the server. */
 export const useSplitPanesStore = create<SplitPanesStore>()(
   persist(
@@ -78,6 +86,7 @@ export const useSplitPanesStore = create<SplitPanesStore>()(
         if (next === state && survivor === null) return;
         set({
           splits: next.splits,
+          expandedKey: keptExpansion(state.expandedKey, next.splits),
           ...(survivor === null ? {} : { routeForward: { fromKey: key, to: survivor } }),
         });
       },
@@ -90,8 +99,12 @@ export const useSplitPanesStore = create<SplitPanesStore>()(
         if (placed > 0) set({ splits: state.splits, expandedKey: null });
         return placed;
       },
-      replacePane: (target, dropped) => set({ splits: replacePane(get(), target, dropped).splits }),
-      removeThread: (ref) => set({ splits: removeThreadFromSplits(get(), ref).splits }),
+      replacePane: (target, dropped) =>
+        set({ splits: replacePane(get(), target, dropped).splits, expandedKey: null }),
+      removeThread: (ref) => {
+        const { splits } = removeThreadFromSplits(get(), ref);
+        set({ splits, expandedKey: keptExpansion(get().expandedKey, splits) });
+      },
       setRoot: (splitId, from, root) =>
         set({ splits: setSplitRoot(get(), splitId, from, root).splits }),
       dissolve: (splitId) =>
