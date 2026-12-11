@@ -1,3 +1,5 @@
+import { resolveOlderSettledScopes } from "@t3tools/client-runtime/state/thread-list";
+import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -6,6 +8,7 @@ import {
   makeSpaceId,
   planSpaceSync,
   resolveActiveSpaceId,
+  resolveHeldSpaceReveal,
   resolveSpaceScopeKeys,
   spaceSelectionKeys,
   sanitizeSidebarSpacesState,
@@ -192,5 +195,77 @@ describe("trackSwipe", () => {
       [60, 100, 1048],
     ]);
     expect(moves).toEqual([]);
+  });
+});
+
+describe("resolveHeldSpaceReveal", () => {
+  const env = EnvironmentId.make("env-1");
+  const group = (projectKey: string, projectId: string) => ({
+    projectKey,
+    memberProjectRefs: [{ environmentId: env, projectId }],
+  });
+  const app = group("github.com/acme/app", "p-app");
+  const site = group("github.com/me/site", "p-site");
+  const allGroups = [app, site];
+
+  it("gives an empty Space an empty scope, so older-Settled paging reads nothing", () => {
+    // The project filter reads the empty Space's placeholder key as All (null).
+    const reveal = resolveHeldSpaceReveal({
+      spaceIsEmpty: true,
+      scopedProjectKeys: null,
+      spaceProjectGroups: [],
+      allProjectGroups: allGroups,
+      routeProjectKey: null,
+    });
+    expect(reveal.scopedProjectKeys).toEqual(new Set());
+    expect(
+      resolveOlderSettledScopes({
+        environmentIds: [env],
+        scopedProjectKeys: reveal.scopedProjectKeys,
+      }),
+    ).toEqual([]);
+    // No folders either, not every project's.
+    expect(reveal.folderGroups).toEqual([]);
+  });
+
+  it("an empty Space reads only the open thread's project", () => {
+    const reveal = resolveHeldSpaceReveal({
+      spaceIsEmpty: true,
+      scopedProjectKeys: null,
+      spaceProjectGroups: [],
+      allProjectGroups: allGroups,
+      routeProjectKey: "env-1:p-site",
+    });
+    expect(reveal.scopedProjectKeys).toEqual(new Set(["env-1:p-site"]));
+    expect(reveal.revealProjectKey).toBe("env-1:p-site");
+    expect(reveal.folderGroups).toEqual([site]);
+  });
+
+  it("adds a revealed thread's project to the scope and to the folders", () => {
+    const reveal = resolveHeldSpaceReveal({
+      spaceIsEmpty: false,
+      scopedProjectKeys: new Set(["env-1:p-app"]),
+      spaceProjectGroups: [app],
+      allProjectGroups: allGroups,
+      routeProjectKey: "env-1:p-site",
+    });
+    expect(reveal.scopedProjectKeys).toEqual(new Set(["env-1:p-app", "env-1:p-site"]));
+    expect(reveal.revealProjectKey).toBe("env-1:p-site");
+    expect(reveal.folderGroups).toEqual([app, site]);
+    expect(reveal.revealFolderKey).toBe("github.com/me/site");
+  });
+
+  it("leaves the sidebar's own scope and folders for a thread inside the Space", () => {
+    const scoped = new Set(["env-1:p-app"]);
+    const reveal = resolveHeldSpaceReveal({
+      spaceIsEmpty: false,
+      scopedProjectKeys: scoped,
+      spaceProjectGroups: [app],
+      allProjectGroups: allGroups,
+      routeProjectKey: "env-1:p-app",
+    });
+    expect(reveal.scopedProjectKeys).toBe(scoped);
+    expect(reveal.revealProjectKey).toBeNull();
+    expect(reveal.folderGroups).toBeNull();
   });
 });
