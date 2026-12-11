@@ -1,7 +1,8 @@
 /**
  * Custom (not upstream). Hide only on positive evidence: an `automation` tag, a recurring task
- * bound to the thread, or a per-run thread matching an unbound task's title that no person has
- * written in (the scheduler's prompt is not user-authored). Agent-launched threads are opt-in.
+ * bound to the thread, or a per-run thread that matches an unbound task on project, title and
+ * creator, was made between the task's creation and its last run, and has no message a person
+ * typed (the scheduler's prompt is not user-authored). Agent-launched threads are opt-in.
  */
 import {
   resolveThreadListRowStatus,
@@ -18,8 +19,13 @@ import type {
 import type { AutomationFilterMode } from "./sidebarSpaces.logic";
 
 const AUTOMATION_THREAD_TAG = "automation";
-/** The scheduler's message id for a run: `scheduled-task-message:<taskId>:…` (ScheduledTaskService). */
-const SCHEDULED_TASK_MESSAGE_PREFIX = "scheduled-task-message:";
+/** The run's thread and the task row are stamped by different writers. */
+const TASK_CREATED_ALLOWANCE_MS = 60_000;
+/**
+ * A run marks `lastRunAt` before it launches the thread; resolving a worktree can delay the
+ * launch. A thread made later than this after the last run is not one of its runs.
+ */
+const RUN_LAUNCH_ALLOWANCE_MS = 10 * 60_000;
 
 export type AutomationKind =
   | "tagged"
@@ -30,7 +36,16 @@ export type AutomationKind =
 
 export type AutomationTaskInput = Pick<
   ScheduledTask,
-  "id" | "title" | "projectId" | "threadId" | "threadMode" | "createdAt" | "schedule"
+  | "id"
+  | "title"
+  | "projectId"
+  | "threadId"
+  | "threadMode"
+  | "createdAt"
+  | "schedule"
+  | "createdBy"
+  | "creationSource"
+  | "lastRunAt"
 >;
 
 export type AutomationShellInput = Pick<
@@ -42,14 +57,23 @@ export type AutomationShellInput = Pick<
   readonly latestUserMessageAt?: unknown;
   /** Absent from older servers: then no thread counts as untouched. */
   readonly latestUserAuthoredMessageAt?: unknown;
-  readonly latestVisibleMessage?: { readonly id: string } | null | undefined;
 };
+
+/** An unbound task whose runs each start a thread with the task's title and creator. */
+interface RunTaskCandidate {
+  readonly createdBy: AutomationTaskInput["createdBy"];
+  readonly creationSource: AutomationTaskInput["creationSource"];
+  /** Earliest time a run thread can carry. */
+  readonly earliestAt: number;
+  /** Latest time a run thread can carry: the last run's start plus the launch allowance. */
+  readonly latestAt: number;
+}
 
 export interface AutomationTaskIndex {
   /** Threads a recurring task is bound to. */
   readonly boundThreadIds: ReadonlySet<ThreadId>;
-  /** New-thread tasks by `${projectId}\n${title}`: their ids and earliest creation time. */
-  readonly runTasks: ReadonlyMap<string, { readonly createdAt: number; readonly ids: string[] }>;
+  /** Unbound tasks that have run, by `${projectId}\n${title}`. */
+  readonly runTasks: ReadonlyMap<string, ReadonlyArray<RunTaskCandidate>>;
 }
 
 const runTitleKey = (projectId: ProjectId, title: string) => `${projectId}\n${title.trim()}`;
@@ -62,21 +86,26 @@ export function buildAutomationTaskIndex(
   tasks: ReadonlyArray<AutomationTaskInput>,
 ): AutomationTaskIndex {
   const boundThreadIds = new Set<ThreadId>();
-  const runTasks = new Map<string, { createdAt: number; ids: string[] }>();
+  const runTasks = new Map<string, RunTaskCandidate[]>();
   for (const task of tasks) {
     if (task.threadId !== null) {
       if (task.schedule.type !== "once") boundThreadIds.add(task.threadId);
       continue;
     }
+    const createdAt = Date.parse(task.createdAt);
+    const lastRunAt = task.lastRunAt === null ? Number.NaN : Date.parse(task.lastRunAt);
+    // A task that never ran, or whose times do not parse, has no run threads to claim.
+    if (!Number.isFinite(createdAt) || !Number.isFinite(lastRunAt)) continue;
     const key = runTitleKey(task.projectId, task.title);
-    const parsed = Date.parse(task.createdAt);
-    const createdAt = Number.isFinite(parsed) ? parsed : Number.POSITIVE_INFINITY;
+    const candidate: RunTaskCandidate = {
+      createdBy: task.createdBy,
+      creationSource: task.creationSource,
+      earliestAt: createdAt - TASK_CREATED_ALLOWANCE_MS,
+      latestAt: lastRunAt + RUN_LAUNCH_ALLOWANCE_MS,
+    };
     const previous = runTasks.get(key);
-    if (previous === undefined) runTasks.set(key, { createdAt, ids: [task.id] });
-    else {
-      previous.ids.push(task.id);
-      previous.createdAt = Math.min(previous.createdAt, createdAt);
-    }
+    if (previous === undefined) runTasks.set(key, [candidate]);
+    else previous.push(candidate);
   }
   return { boundThreadIds, runTasks };
 }
@@ -97,18 +126,22 @@ function toMillis(value: unknown): number {
 }
 
 /**
- * Positive evidence that a task run made this thread: the scheduler's prompt is its latest
- * message, or it has user-role messages and none of them was typed by a person.
+ * Positive evidence that a run of one of these tasks made this thread: it has user-role
+ * messages and none was typed by a person, it has the task's creator, and it was made between
+ * the task's creation and its last run. Shell rows carry no message ids, so the scheduler's
+ * message id cannot be checked here. Anything less leaves the row listed.
  */
-function hasScheduledRunEvidence(shell: AutomationShellInput, taskIds: ReadonlyArray<string>) {
-  const latestId = shell.latestVisibleMessage?.id;
-  if (
-    latestId !== undefined &&
-    taskIds.some((id) => latestId.startsWith(`${SCHEDULED_TASK_MESSAGE_PREFIX}${id}:`))
-  ) {
-    return true;
-  }
-  return shell.latestUserMessageAt != null && shell.latestUserAuthoredMessageAt === null;
+function isScheduledRun(shell: AutomationShellInput, candidates: ReadonlyArray<RunTaskCandidate>) {
+  if (shell.latestUserMessageAt == null || shell.latestUserAuthoredMessageAt !== null) return false;
+  const createdAt = toMillis(shell.createdAt);
+  if (!Number.isFinite(createdAt)) return false;
+  return candidates.some(
+    (candidate) =>
+      shell.createdBy === candidate.createdBy &&
+      shell.creationSource === candidate.creationSource &&
+      createdAt >= candidate.earliestAt &&
+      createdAt <= candidate.latestAt,
+  );
 }
 
 export function classifyAutomationThread(
@@ -118,14 +151,8 @@ export function classifyAutomationThread(
 ): AutomationKind | null {
   if (shell.tags?.includes(AUTOMATION_THREAD_TAG)) return "tagged";
   if (index.boundThreadIds.has(shell.id)) return "scheduled-bound";
-  const runTask = index.runTasks.get(runTitleKey(shell.projectId, shell.title));
-  if (runTask !== undefined && hasScheduledRunEvidence(shell, runTask.ids)) {
-    const createdAt = toMillis(shell.createdAt);
-    // A small allowance: the run's thread and the task row are stamped by different writers.
-    if (!Number.isFinite(createdAt) || createdAt >= runTask.createdAt - 60_000) {
-      return "scheduled-run";
-    }
-  }
+  const candidates = index.runTasks.get(runTitleKey(shell.projectId, shell.title));
+  if (candidates !== undefined && isScheduledRun(shell, candidates)) return "scheduled-run";
   if (shell.workflowRun != null) return "workflow";
   if (options.includeAgentLaunched && shell.createdBy === "agent" && shell.creationSource === "mcp")
     return "agent-launched";

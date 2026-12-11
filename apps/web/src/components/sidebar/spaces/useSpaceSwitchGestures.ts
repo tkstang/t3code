@@ -6,14 +6,26 @@ import { INITIAL_SWIPE_TRACKER, trackSwipe, type SwipeTracker } from "./sidebarS
 
 /**
  * Ctrl+Alt+←/→ and Ctrl+Alt+0–9 only: Shift, Meta and key repeats are left to whoever else
- * handles them. Alt changes event.key on macOS, so digits match the physical key.
+ * handles them. Alt changes event.key on macOS, so digits match the physical key. AltGr
+ * (which Windows reports as Ctrl+Alt) types characters, and IME composition owns its keys.
  */
 export function resolveSpaceShortcut(
   event: Pick<
     KeyboardEvent,
-    "defaultPrevented" | "ctrlKey" | "altKey" | "metaKey" | "shiftKey" | "repeat" | "key" | "code"
+    | "defaultPrevented"
+    | "ctrlKey"
+    | "altKey"
+    | "metaKey"
+    | "shiftKey"
+    | "repeat"
+    | "key"
+    | "code"
+    | "isComposing"
+    | "keyCode"
+    | "getModifierState"
   >,
 ): { kind: "step"; direction: -1 | 1 } | { kind: "pick"; index: number } | null {
+  if (event.isComposing || event.keyCode === 229 || event.getModifierState("AltGraph")) return null;
   if (event.defaultPrevented || event.repeat) return null;
   if (!event.ctrlKey || !event.altKey || event.metaKey || event.shiftKey) return null;
   if (event.code === "ArrowLeft" || event.key === "ArrowLeft")
