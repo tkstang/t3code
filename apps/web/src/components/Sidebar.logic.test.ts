@@ -603,6 +603,24 @@ describe("Working shelf (beta)", () => {
       expect(resolveSidebarDropVerb("active", "working")).toBeNull();
     });
 
+    it("never drops into Needs Input above Pinned, and keeps its rows out of the pinned order", () => {
+      const waiting: readonly SidebarListItem[] = [
+        marker("needs-input-header"),
+        row("n1", "needsInput"),
+        ...items,
+      ];
+      expect(resolveSidebarDropTarget(waiting, "a1", "n1")).toBeNull();
+      expect(
+        resolveSidebarDropTarget(waiting, "a1", sidebarMarkerId("needs-input-header")),
+      ).toBeNull();
+      expect(resolveSidebarDropTarget(waiting, "a2", "p1")).toMatchObject({
+        section: "pinned",
+        pinnedOrder: ["a2", "p1"],
+        activeOrder: ["a1"],
+      });
+      expect(resolveSidebarDropVerb("active", "needsInput")).toBeNull();
+    });
+
     describe("thread groups", () => {
       const member = (key: string, group: string, hidden = false): SidebarListItem => ({
         kind: "thread",
