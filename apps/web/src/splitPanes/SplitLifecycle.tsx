@@ -13,7 +13,7 @@ import {
   resolveThreadRouteRenderState,
   type ThreadRouteRenderState,
 } from "../threadRoutes";
-import type { PaneLifecycleVerdict } from "./splitPanes.logic";
+import { panesOf, type PaneLifecycleVerdict } from "./splitPanes.logic";
 import { useSplitPanesStore } from "./splitPanesStore";
 
 export interface PaneLifecycle {
@@ -66,12 +66,10 @@ export function usePaneLifecycle(ref: ScopedThreadRef): PaneLifecycle {
  */
 export function SplitLifecycleReconciler(props: { readonly routeKey: string | null }) {
   const splits = useSplitPanesStore((state) => state.splits);
-  return splits
-    .flatMap((split) => split.panes)
-    .map((pane) => {
-      const key = scopedThreadKey(pane);
-      return <PaneLifecycleProbe key={key} paneRef={pane} routed={key === props.routeKey} />;
-    });
+  return splits.flatMap(panesOf).map((pane) => {
+    const key = scopedThreadKey(pane);
+    return <PaneLifecycleProbe key={key} paneRef={pane} routed={key === props.routeKey} />;
+  });
 }
 
 function PaneLifecycleProbe(props: {
