@@ -1,16 +1,20 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { type EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   addPaneBeside,
   EMPTY_SPLIT_PANES_STATE,
+  feasibleMinFraction,
   findSplitForThread,
   MAX_SPLIT_PANES,
   normalizeRatios,
+  type PaneLifecycleVerdict,
+  reconcileSplits,
   removeThreadFromSplits,
   replacePane,
   resizeRatios,
+  routeSurvivor,
   sanitizeSplitPanesState,
   type SplitPanesState,
 } from "./splitPanes.logic";
@@ -23,6 +27,7 @@ const [a, b, c, d, e] = ["a", "b", "c", "d", "e"].map(ref) as [
   ReturnType<typeof ref>,
   ReturnType<typeof ref>,
 ];
+const keyOf = (pane: ReturnType<typeof ref>) => scopedThreadKey(pane);
 let nextId = 0;
 const newId = () => `split-${++nextId}`;
 
@@ -86,5 +91,73 @@ describe("split panes", () => {
     expect(state.splits).toHaveLength(1);
     expect(state.splits[0]?.panes).toEqual([a, b]);
     expect(state.splits[0]?.ratios[0]).toBeCloseTo(0.75);
+  });
+});
+
+describe("pixel-bounded resizing", () => {
+  it("keeps a dragged pane at a width the row can draw", () => {
+    // 900px for two panes of at least 320px: no pane below 320/900 of the row.
+    const min = feasibleMinFraction(900, 2)!;
+    expect(min).toBeCloseTo(320 / 900);
+    const [left] = resizeRatios([0.5, 0.5], 0, -0.45, min);
+    expect(left).toBeCloseTo(320 / 900);
+  });
+
+  it("turns resizing off when the panes overflow the row at their minimum width", () => {
+    expect(feasibleMinFraction(1200, 4)).toBeNull();
+    expect(feasibleMinFraction(1280, 4)).toBe(0.25);
+  });
+});
+
+describe("lifecycle reconciliation", () => {
+  const split = { id: "s", panes: [a, b, c], ratios: [0.5, 0.25, 0.25] };
+  const remove: PaneLifecycleVerdict = { kind: "remove" };
+
+  it("swaps a moved thread in place and keeps the ratios", () => {
+    const moved = scopeThreadRef("env-2" as EnvironmentId, ThreadId.make("b2"));
+    const next = reconcileSplits(
+      { splits: [split] },
+      new Map([[keyOf(b), { kind: "replace", to: moved } as const]]),
+    );
+    expect(next.splits[0]!.panes).toEqual([a, moved, c]);
+    expect(next.splits[0]!.ratios).toEqual([0.5, 0.25, 0.25]);
+  });
+
+  it("drops removed threads and dissolves a split left with one pane", () => {
+    const next = reconcileSplits(
+      { splits: [split] },
+      new Map([
+        [keyOf(a), { kind: "remove" } as const],
+        [keyOf(c), { kind: "remove" } as const],
+      ]),
+    );
+    expect(next.splits).toEqual([]);
+  });
+
+  it("closes a moved pane whose destination already sits in a split", () => {
+    const next = reconcileSplits(
+      { splits: [split, { id: "t", panes: [d, e], ratios: [0.5, 0.5] }] },
+      new Map([[keyOf(a), { kind: "replace", to: d } as const]]),
+    );
+    expect(next.splits.map((entry) => entry.panes)).toEqual([
+      [b, c],
+      [d, e],
+    ]);
+  });
+
+  it("routes a departed pane to its destination, else its right, else its left neighbour", () => {
+    expect(routeSurvivor(split, a, new Map([[keyOf(a), remove]]))).toEqual(b);
+    expect(routeSurvivor(split, c, new Map([[keyOf(c), remove]]))).toEqual(b);
+    expect(
+      routeSurvivor(
+        split,
+        a,
+        new Map([
+          [keyOf(a), remove],
+          [keyOf(b), remove],
+        ]),
+      ),
+    ).toEqual(c);
+    expect(routeSurvivor(split, b, new Map([[keyOf(b), { kind: "replace", to: d }]]))).toEqual(d);
   });
 });
