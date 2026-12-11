@@ -215,11 +215,21 @@ function matchesCommandShortcut(
   );
 }
 
+// Fork: split panes. A keydown replayed for another chat keeps the command it already resolved
+// to where it was pressed, instead of resolving again under that chat's focus context.
+const resolvedCommandByEvent = new WeakMap<object, KeybindingCommand>();
+export function pinShortcutCommand<E extends object>(event: E, command: KeybindingCommand): E {
+  resolvedCommandByEvent.set(event, command);
+  return event;
+}
+
 export function resolveShortcutCommand(
   event: ShortcutEventLike,
   keybindings: ResolvedKeybindingsConfig,
   options?: ShortcutResolveOptions,
 ): KeybindingCommand | null {
+  const pinned = resolvedCommandByEvent.get(event);
+  if (pinned !== undefined) return options?.matchCommand?.(pinned) === false ? null : pinned;
   const isDottedI = event.key.toLowerCase() === "i\u0307";
   // An exact match the caller does not handle must still block the dotted-I fallback.
   const match = (fallback: boolean, filter: boolean) =>

@@ -2,6 +2,7 @@ import appCss from "../index.css?inline";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { compileResolvedKeybindingsConfig, DEFAULT_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
@@ -18,6 +19,7 @@ import { useRightPanelStore } from "~/rightPanelStore";
 import { dispatchCommandPalette } from "~/commandPaletteStore";
 import { getRouter } from "~/router";
 import {
+  deleteFakeThread,
   ENVIRONMENT_ID,
   installFakeEnvironment,
   threadWithHistory,
@@ -121,8 +123,9 @@ async function openSplit(
   panes: ReadonlyArray<ScopedThreadRef>,
   route: ScopedThreadRef,
   viewport: readonly [number, number] = [1600, 900],
+  options?: Parameters<typeof installFakeEnvironment>[1],
 ) {
-  const environment = installFakeEnvironment(threads);
+  const environment = installFakeEnvironment(threads, options);
   await page.viewport(viewport[0], viewport[1]);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
@@ -213,15 +216,88 @@ it("a deleted routed thread hands the route to the pane beside it and leaves the
   );
 });
 
+it("a routed thread deleted under Settings leaves the modal open and forwards once it closes", async () => {
+  const a = threadWithHistory("thread-modal-a", 1);
+  const b = threadWithHistory("thread-modal-b", 1);
+  const c = threadWithHistory("thread-modal-c", 1);
+  const refs = [a, b, c].map((thread) => scopeThreadRef(ENVIRONMENT_ID, thread.id));
+  await using app = await openSplit([a, b, c], refs, refs[0]!);
+  await expect.element(page.getByText(`Answer 0 for ${b.id}.`)).toBeVisible();
+  await app.router.navigate({ to: "/settings/appearance" });
+  await vi.waitFor(() => expect(app.router.history.location.pathname).toBe("/settings/appearance"));
+
+  // The server deletes A while Settings covers the split.
+  deleteFakeThread(a.id);
+  await vi.waitFor(() =>
+    expect(useSplitPanesStore.getState().splits.map((split) => split.panes)).toEqual([
+      [refs[1], refs[2]],
+    ]),
+  );
+  // Underneath, B now leads the split with C beside it; the modal's route was not replaced.
+  await vi.waitFor(() => {
+    expect(embeddedPane(b.id)).toBeNull();
+    expect(embeddedPane(c.id)).not.toBeNull();
+  });
+  expect(app.router.history.location.pathname).toBe("/settings/appearance");
+
+  // Closing Settings returns to A's route, which then moves to the pane that took its place.
+  app.router.history.back();
+  await vi.waitFor(() =>
+    expect(app.router.history.location.pathname).toBe(`/${ENVIRONMENT_ID}/${b.id}`),
+  );
+  await expect.element(page.getByText(`Answer 0 for ${c.id}.`)).toBeVisible();
+});
+
+/** Loads the app's stylesheet, which browser tests do not load by default, for pane widths. */
+function useAppCss(): Disposable {
+  const style = document.createElement("style");
+  style.textContent = appCss;
+  document.head.append(style);
+  return { [Symbol.dispose]: () => style.remove() };
+}
+
+it("resizing keeps a pane drawn at its floor from a narrower saved ratio, and reset needs room", async () => {
+  const [a, b, c] = ["thread-floor-a", "thread-floor-b", "thread-floor-c"].map((id) =>
+    threadWithHistory(id, 1),
+  ) as [ReturnType<typeof threadWithHistory>, ...ReturnType<typeof threadWithHistory>[]];
+  const refs = [a, b!, c!].map((thread) => scopeThreadRef(ENVIRONMENT_ID, thread.id));
+  using _style = useAppCss();
+  await using _app = await openSplit([a, b!, c!], refs, refs[0]!, [1600, 900]);
+  await expect.element(page.getByText(`Answer 0 for ${c!.id}.`)).toBeVisible();
+  const store = useSplitPanesStore.getState();
+  const splitId = store.splits[0]!.id;
+  // Saved on a wider row: C's share is below what this row needs for 320px.
+  store.setRatios(splitId, [0.5, 0.32, 0.18]);
+  const saved = () => useSplitPanesStore.getState().splits[0]!.ratios;
+  const separators = () =>
+    document.querySelectorAll<HTMLElement>('[role="separator"][aria-label="Resize panes"]');
+  const width = separators()[0]!.parentElement!.getBoundingClientRect().width;
+  expect(0.18 * width).toBeLessThan(320);
+  expect(3 * 320).toBeLessThan(width);
+  // The row draws C at its 320px floor, wider than its saved share.
+  const paneC = () => document.querySelector<HTMLElement>('[data-split-pane-slot="2"]')!;
+  await vi.waitFor(() => expect(paneC().getBoundingClientRect().width).toBeCloseTo(320, -1));
+
+  // A keyboard step on the A/B divider saves C at its floor, not at the 0.18 it was saved at.
+  pressOn(separators()[0]!, { key: "ArrowRight" });
+  await vi.waitFor(() => expect(saved()[2]).toBeGreaterThanOrEqual(320 / width - 0.005));
+
+  // Too narrow for three 320px panes: double-click reset leaves the saved ratios alone.
+  await page.viewport(900, 800);
+  await vi.waitFor(() =>
+    expect(separators()[0]!.parentElement!.getBoundingClientRect().width).toBeLessThan(960),
+  );
+  const before = saved();
+  // React handles the event, and the store write it would make, synchronously.
+  separators()[0]!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+  expect(saved()).toEqual(before);
+});
+
 it("dragging a divider stops at a width the pane can draw and saves once, on release", async () => {
   const a = threadWithHistory("thread-drag-a", 1);
   const b = threadWithHistory("thread-drag-b", 1);
   const refs = [a, b].map((thread) => scopeThreadRef(ENVIRONMENT_ID, thread.id));
-  // Pane widths need the app's stylesheet, which browser tests do not load by default.
-  const style = document.createElement("style");
-  style.textContent = appCss;
-  document.head.append(style);
-  using _style = { [Symbol.dispose]: () => style.remove() };
+  using _style = useAppCss();
   await using _app = await openSplit([a, b], refs, refs[0]!, [1200, 800]);
   await expect.element(page.getByText(`Answer 0 for ${b.id}.`)).toBeVisible();
   const separator = document.querySelector<HTMLElement>(
@@ -290,4 +366,29 @@ it("a right-panel shortcut pressed in a secondary pane focuses that pane and act
   );
   await vi.waitFor(() => expect(isOpen(refs[1]!)).toBe(true));
   expect(isOpen(refs[0]!)).toBe(openBefore);
+});
+
+it("a route-owned shortcut bound only in editable focus still runs after its pane takes the route", async () => {
+  const a = threadWithHistory("thread-keys-edit-a", 1);
+  const b = threadWithHistory("thread-keys-edit-b", 1);
+  const refs = [a, b].map((thread) => scopeThreadRef(ENVIRONMENT_ID, thread.id));
+  const keybindings = compileResolvedKeybindingsConfig(
+    DEFAULT_KEYBINDINGS.map((rule) =>
+      rule.command === "rightPanel.toggle" ? { ...rule, when: "editableFocus" } : rule,
+    ),
+  );
+  await using app = await openSplit([a, b], refs, refs[0]!, [1600, 900], { keybindings });
+  using _panels = { [Symbol.dispose]: () => useRightPanelStore.setState({ byThreadKey: {} }) };
+  await expect.element(page.getByText(`Answer 0 for ${b.id}.`)).toBeVisible();
+  const isOpen = (ref: ScopedThreadRef) =>
+    useRightPanelStore.getState().byThreadKey[scopedThreadKey(ref)]?.isOpen === true;
+  expect(isOpen(refs[1]!)).toBe(false);
+
+  await userEvent.click(editorIn(b.id)!);
+  pressOn(editorIn(b.id)!, { key: "b", code: "KeyB", altKey: true, ...mod() });
+
+  await vi.waitFor(() =>
+    expect(app.router.history.location.pathname).toBe(`/${ENVIRONMENT_ID}/${b.id}`),
+  );
+  await vi.waitFor(() => expect(isOpen(refs[1]!)).toBe(true));
 });

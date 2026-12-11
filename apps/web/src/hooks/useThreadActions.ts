@@ -62,6 +62,8 @@ import { buildThreadRouteParams, resolveThreadRouteRef } from "../threadRoutes";
 import { formatWorktreePathForDisplay, getOrphanedWorktreePathForThread } from "../worktreeCleanup";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { useClientSettings } from "./useSettings";
+// Fork: split panes. A split that keeps another pane takes the route when its routed thread goes.
+import { splitTakesRouteOnRemoval } from "../splitPanes/splitPanesStore";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { showThreadUndoNotice } from "./showThreadUndoNotice";
 import { useAtomCommand } from "../state/use-atom-command";
@@ -433,6 +435,7 @@ export function useThreadActions() {
     const shouldNavigateToDraft =
       currentRouteThreadRef?.threadId === threadRef.threadId &&
       currentRouteThreadRef.environmentId === threadRef.environmentId;
+    const splitTakesRoute = shouldNavigateToDraft && splitTakesRouteOnRemoval(threadRef);
     let navigatedDuringArchive = false;
     // The missing-thread redirect can replace this entry before the reply arrives; any other
     // history action while the archive is pending is the user's own choice, which must win.
@@ -462,7 +465,7 @@ export function useThreadActions() {
       failureTitle: m(msg("Failed to undo archive")),
     });
 
-    if (shouldNavigateToDraft && !navigatedDuringArchive) {
+    if (shouldNavigateToDraft && !navigatedDuringArchive && !splitTakesRoute) {
       const navigationResult = await settlePromise(() =>
         handleNewThread(scopeProjectRef(thread.environmentId, thread.projectId)),
       );
@@ -643,7 +646,11 @@ export function useThreadActions() {
     const currentRouteThreadRef = getCurrentRouteThreadRef();
     const shouldNavigateToFallback =
       currentRouteThreadRef?.threadId === threadRef.threadId &&
-      currentRouteThreadRef.environmentId === threadRef.environmentId;
+      currentRouteThreadRef.environmentId === threadRef.environmentId &&
+      !splitTakesRouteOnRemoval(
+        threadRef,
+        [...removedIds].map((id) => scopeThreadRef(threadRef.environmentId, id)),
+      );
     const fallbackThreadId = getFallbackThreadIdAfterDelete({
       threads,
       deletedThreadId: threadRef.threadId,
