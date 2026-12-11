@@ -2,7 +2,9 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { resolveSpaceShortcut } from "./useSpaceSwitchGestures";
 
-const key = (overrides: Partial<Parameters<typeof resolveSpaceShortcut>[0]>) => ({
+const key = (
+  overrides: Partial<Parameters<typeof resolveSpaceShortcut>[0]> & { altGraph?: boolean },
+) => ({
   defaultPrevented: false,
   ctrlKey: true,
   altKey: true,
@@ -11,6 +13,9 @@ const key = (overrides: Partial<Parameters<typeof resolveSpaceShortcut>[0]>) => 
   repeat: false,
   key: "",
   code: "",
+  isComposing: false,
+  keyCode: 0,
+  getModifierState: (modifier: string) => modifier === "AltGraph" && overrides.altGraph === true,
   ...overrides,
 });
 
@@ -31,5 +36,11 @@ describe("resolveSpaceShortcut", () => {
     expect(resolveSpaceShortcut(key({ code: "ArrowRight", repeat: true }))).toBeNull();
     expect(resolveSpaceShortcut(key({ code: "Digit2", metaKey: true }))).toBeNull();
     expect(resolveSpaceShortcut(key({ code: "Digit2", altKey: false }))).toBeNull();
+  });
+
+  it("leaves AltGr characters and IME composition alone", () => {
+    expect(resolveSpaceShortcut(key({ code: "Digit2", key: "@", altGraph: true }))).toBeNull();
+    expect(resolveSpaceShortcut(key({ code: "Digit2", isComposing: true }))).toBeNull();
+    expect(resolveSpaceShortcut(key({ code: "Digit2", keyCode: 229 }))).toBeNull();
   });
 });

@@ -26,6 +26,9 @@ const task = (overrides: Partial<AutomationTaskInput>): AutomationTaskInput =>
     threadId: null,
     createdAt: "2026-12-01T10:00:00.000Z",
     schedule: { type: "interval", intervalMs: 3_600_000 },
+    createdBy: "user",
+    creationSource: "web",
+    lastRunAt: "2026-12-02T10:00:00.000Z",
     ...overrides,
   }) as AutomationTaskInput;
 
@@ -61,11 +64,22 @@ describe("classifyAutomationThread", () => {
     expect(classifyAutomationThread(shell({ id: woken }), index, noAgents)).toBeNull();
   });
 
-  it("a per-run thread matches its task by project and title, even when the user made the task", () => {
+  it("a per-run thread matches its task by project, title and creator, between creation and last run", () => {
     const index = buildAutomationTaskIndex([task({})]);
     expect(classifyAutomationThread(runShell({ title: "Hourly PR check" }), index, noAgents)).toBe(
       "scheduled-run",
     );
+    // An older run, between the task's creation and its last run.
+    expect(
+      classifyAutomationThread(
+        runShell({
+          title: "Hourly PR check",
+          createdAt: new Date("2026-12-01T15:00:00.000Z") as never,
+        }),
+        index,
+        noAgents,
+      ),
+    ).toBe("scheduled-run");
     expect(
       classifyAutomationThread(
         runShell({ title: "Hourly PR check", projectId: otherProject }),
@@ -84,6 +98,41 @@ describe("classifyAutomationThread", () => {
         noAgents,
       ),
     ).toBeNull();
+    // Made well after the task last ran: no run of it.
+    expect(
+      classifyAutomationThread(
+        runShell({
+          title: "Hourly PR check",
+          createdAt: new Date("2026-12-02T11:00:00.000Z") as never,
+        }),
+        index,
+        noAgents,
+      ),
+    ).toBeNull();
+    // A task that never ran has no run threads.
+    expect(
+      classifyAutomationThread(
+        runShell({ title: "Hourly PR check" }),
+        buildAutomationTaskIndex([task({ lastRunAt: null })]),
+        noAgents,
+      ),
+    ).toBeNull();
+  });
+
+  it("an agent-launched thread with a user task's title stays listed while agent filtering is off", () => {
+    // MCP launches also leave a user-role message no person typed.
+    const launched = runShell({
+      title: "Hourly PR check",
+      createdBy: "agent",
+      creationSource: "mcp",
+    });
+    const index = buildAutomationTaskIndex([task({})]);
+    expect(classifyAutomationThread(launched, index, noAgents)).toBeNull();
+    // A task an agent scheduled over MCP: its runs carry the same creator.
+    const agentIndex = buildAutomationTaskIndex([
+      task({ createdBy: "agent", creationSource: "mcp" }),
+    ]);
+    expect(classifyAutomationThread(launched, agentIndex, noAgents)).toBe("scheduled-run");
   });
 
   it("a same-titled thread a person wrote in is never hidden by the title match", () => {
@@ -103,17 +152,6 @@ describe("classifyAutomationThread", () => {
         noAgents,
       ),
     ).toBeNull();
-    // The scheduler's prompt as the latest message is evidence on its own.
-    expect(
-      classifyAutomationThread(
-        shell({
-          title: "Review PRs",
-          latestVisibleMessage: { id: "scheduled-task-message:task-1:1765000000000:scheduled" },
-        }),
-        index,
-        noAgents,
-      ),
-    ).toBe("scheduled-run");
   });
 
   it("agent-launched threads count only when opted in; tags always count", () => {

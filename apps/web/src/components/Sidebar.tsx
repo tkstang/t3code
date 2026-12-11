@@ -1237,6 +1237,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const spaceReveal = useSpaceRouteReveal({
     widensScope: upstreamRevealWidensScope,
     scopedProjectKeys: chosenScopeProjectKeys,
+    spaceProjectGroups: chosenProjectGroups,
+    allProjectGroups: projectGroups,
     routeThread:
       routeRowThreadKey === null
         ? undefined
@@ -1427,14 +1429,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     delegatedUnderParent,
     routeRowThreadKey,
     departingThreadKey,
+    // custom: a held Space supplies its own folders, with a revealed thread's (tkstang/spaces-poc)
     folderGroups: boringSidebarEnabled
-      ? scopedProjectGroups.length === 0
-        ? // An archived project keeps a folder for its active threads, below the rest.
-          [...scopeGroups, ...projectGroups.filter((project) => project.archived)]
-        : scopedProjectGroups
+      ? (spaceReveal.folderGroups ??
+        (scopedProjectGroups.length === 0
+          ? // An archived project keeps a folder for its active threads, below the rest.
+            [...scopeGroups, ...projectGroups.filter((project) => project.archived)]
+          : scopedProjectGroups))
       : null,
     keepEmptyFolders: (group) =>
-      scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
+      group.projectKey !== spaceReveal.revealFolderKey &&
+      (scopedProjectGroups.length > 0 || (group.pinned && !group.archived)),
   });
 
   const setThreadGroups = useSetThreadGroups();
