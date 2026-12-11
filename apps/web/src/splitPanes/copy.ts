@@ -6,8 +6,10 @@ import { MAX_SPLIT_PANES } from "./splitPanes.logic";
 export const SPLIT_COPY = {
   thread: "Thread",
   focusPane: "Focus this pane",
-  unsplit: "Unsplit",
-  removeFromSplit: "Remove from split",
+  expandPane: "Expand pane",
+  backToGrid: "Back to grid",
+  closeOthers: "Close other panes",
+  closePane: "Close pane",
   resizePanes: "Resize panes",
   splitPane: {
     left: "Split left",
