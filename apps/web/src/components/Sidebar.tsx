@@ -468,6 +468,7 @@ function deriveSidebarReorderKeys(input: {
   readonly inboxReturnAt: (thread: EnvironmentThreadShell) => number | undefined;
   readonly draggableThreadKeys: ReadonlySet<string>;
   readonly threadByKey: ReadonlyMap<string, EnvironmentThreadShell>;
+  readonly listedThreadByKey: ReadonlyMap<string, EnvironmentThreadShell>;
   readonly operableEnvironments: ReadonlySet<EnvironmentId>;
 }) {
   if (!input.enabled) {
@@ -514,7 +515,8 @@ function deriveSidebarReorderKeys(input: {
   ]);
   const reorderableKeys = new Set<string>();
   for (const key of input.draggableThreadKeys) {
-    const thread = input.threadByKey.get(key);
+    // Members inside a closed shelf have no rendered row but still move with their group.
+    const thread = input.threadByKey.get(key) ?? input.listedThreadByKey.get(key);
     if (thread && input.operableEnvironments.has(thread.environmentId)) {
       reorderableKeys.add(key);
     }
@@ -2701,6 +2703,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     inboxReturnAt,
     draggableThreadKeys,
     threadByKey,
+    listedThreadByKey,
     operableEnvironments,
   });
   const draggedKey = dragState?.activeKey;
@@ -2848,7 +2851,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (
       !checkThreadOperations(
         [activeKey, ...assignments.map(({ id }) => id)].flatMap((key) => {
-          const thread = threadByKey.get(key);
+          const thread = threadByKey.get(key) ?? listedThreadByKey.get(key);
           return thread ? [thread] : [];
         }),
         undefined,
