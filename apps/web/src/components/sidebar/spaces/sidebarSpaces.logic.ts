@@ -127,6 +127,70 @@ export function isEmptySpaceScope(keys: ReadonlyArray<string>): boolean {
   return keys.length === 1 && keys[0]!.startsWith(EMPTY_SPACE_KEY_PREFIX);
 }
 
+interface SpaceRevealGroup {
+  readonly projectKey: string;
+  readonly memberProjectRefs: ReadonlyArray<{
+    readonly environmentId: string;
+    readonly projectId: string;
+  }>;
+}
+
+export interface HeldSpaceReveal<G> {
+  /** The scope the sidebar reads and lists: never All while a Space is held. */
+  readonly scopedProjectKeys: ReadonlySet<string> | null;
+  /** The out-of-Space project added only to list the open thread; its other rows stay hidden. */
+  readonly revealProjectKey: string | null;
+  /** Folders for the folder layout, or null to keep the sidebar's own. */
+  readonly folderGroups: ReadonlyArray<G> | null;
+  /** The revealed project's folder, which is never kept open while empty. */
+  readonly revealFolderKey: string | null;
+}
+
+const NO_PROJECT_KEYS: ReadonlySet<string> = new Set();
+
+/**
+ * The scope and folders of a held Space. The project filter reads an empty Space as All, so it
+ * gets an explicit empty scope here: older-Settled paging, drafts and folders then read nothing.
+ * A thread opened from outside the Space adds its project to the scope and to the folders.
+ */
+export function resolveHeldSpaceReveal<G extends SpaceRevealGroup>(input: {
+  readonly spaceIsEmpty: boolean;
+  /** The project filter's scope: null (All) for an empty Space or before projects load. */
+  readonly scopedProjectKeys: ReadonlySet<string> | null;
+  /** The Space's own project groups, as the project filter resolves them. */
+  readonly spaceProjectGroups: ReadonlyArray<G>;
+  readonly allProjectGroups: ReadonlyArray<G>;
+  /** `${environmentId}:${projectId}` of the open thread. */
+  readonly routeProjectKey: string | null;
+}): HeldSpaceReveal<G> {
+  const base = input.spaceIsEmpty ? NO_PROJECT_KEYS : input.scopedProjectKeys;
+  const revealProjectKey =
+    input.routeProjectKey !== null && base !== null && !base.has(input.routeProjectKey)
+      ? input.routeProjectKey
+      : null;
+  const revealGroup =
+    revealProjectKey === null
+      ? undefined
+      : input.allProjectGroups.find((group) =>
+          group.memberProjectRefs.some(
+            (ref) => `${ref.environmentId}:${ref.projectId}` === revealProjectKey,
+          ),
+        );
+  return {
+    scopedProjectKeys:
+      revealProjectKey === null || base === null ? base : new Set([...base, revealProjectKey]),
+    revealProjectKey,
+    folderGroups:
+      !input.spaceIsEmpty && revealGroup === undefined
+        ? null
+        : [
+            ...(input.spaceIsEmpty ? [] : input.spaceProjectGroups),
+            ...(revealGroup === undefined ? [] : [revealGroup]),
+          ],
+    revealFolderKey: revealGroup?.projectKey ?? null,
+  };
+}
+
 function sameKeySet(a: ReadonlyArray<string>, b: ReadonlyArray<string>): boolean {
   if (a.length !== b.length) return false;
   const set = new Set(a);
