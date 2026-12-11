@@ -22,10 +22,12 @@ import { SidebarInset } from "../components/ui/sidebar";
 import { toastManager } from "../components/ui/toast";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useStableCallback } from "../hooks/useStableCallback";
+import { pinShortcutCommand } from "../keybindings";
 import { cn } from "../lib/utils";
 import { registerCommands } from "../shortcuts/dispatcher";
 import { buildThreadRouteParams, type ThreadRouteTarget } from "../threadRoutes";
 import {
+  enforceMinFraction,
   equalRatios,
   feasibleMinFraction,
   findSplitForThread,
@@ -55,38 +57,52 @@ export function SplitAwareThreadRouteView(props: {
   const wide = !useMediaQuery("max-md");
   const routeRef = target.kind === "server" ? target.threadRef : null;
   const routeKey = routeRef === null ? null : scopedThreadKey(routeRef);
-  const split = useSplitPanesStore((state) =>
+  const routedSplit = useSplitPanesStore((state) =>
     routeRef === null ? null : findSplitForThread(state, routeRef),
   );
   const routeForward = useSplitPanesStore((state) => state.routeForward);
   const clearRouteForward = useSplitPanesStore((state) => state.clearRouteForward);
-  const forwarding = routeForward !== null && routeForward.fromKey === routeKey && split === null;
+  const forwardTo =
+    routeForward !== null && routeForward.fromKey === routeKey && routedSplit === null
+      ? routeForward.to
+      : null;
+  // Under Settings or Usage the URL is the modal's, so the route cannot move without closing it.
+  // The survivor shows underneath instead, and the forward runs once the thread's route returns.
+  const deferredForward = background && forwardTo !== null;
+  const shownRef = deferredForward ? forwardTo : routeRef;
+  const shownTarget: ThreadRouteTarget = deferredForward
+    ? { kind: "server", threadRef: forwardTo }
+    : target;
+  const shownSplit = useSplitPanesStore((state) =>
+    shownRef === null ? null : findSplitForThread(state, shownRef),
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- forgets where a departed routed pane sent the route once the route has moved on
   useEffect(() => {
     if (routeForward !== null && routeForward.fromKey !== routeKey) clearRouteForward();
   }, [clearRouteForward, routeForward, routeKey]);
 
   let body: ReactNode;
-  if (forwarding) {
+  if (forwardTo !== null && !background) {
     // The routed pane's thread left its split (archived, deleted or moved): the route goes to the
     // pane that takes its place, instead of upstream's missing-thread view sending it home.
     body = (
-      <Navigate
-        to="/$environmentId/$threadId"
-        params={buildThreadRouteParams(routeForward.to)}
-        replace
-      />
+      <Navigate to="/$environmentId/$threadId" params={buildThreadRouteParams(forwardTo)} replace />
     );
-  } else if (routeRef === null || split === null || !wide) {
+  } else if (shownRef === null || shownSplit === null || !wide) {
     body = (
       <>
-        <ThreadRouteView target={target} background={background} />
-        {routeRef !== null && wide && !background ? <SplitDropStrip anchor={routeRef} /> : null}
+        <ThreadRouteView target={shownTarget} background={background} />
+        {shownRef !== null && wide && !background ? <SplitDropStrip anchor={shownRef} /> : null}
       </>
     );
   } else {
     body = (
-      <SplitWorkspace split={split} routeRef={routeRef} target={target} background={background} />
+      <SplitWorkspace
+        split={shownSplit}
+        routeRef={shownRef}
+        target={shownTarget}
+        background={background}
+      />
     );
   }
   return (
@@ -134,10 +150,19 @@ function SplitWorkspace(props: {
       ? null
       : routeSurvivor(split, routeRef, new Map([[routeKey, routeLifecycle.verdict]]));
 
-  // Pixel bounds for a drag, read when it starts: `null` when the panes overflow the row at their
-  // minimum width, where no ratio would show and resizing is off.
-  const minFraction = () =>
-    feasibleMinFraction(rowRef.current?.getBoundingClientRect().width ?? 0, split.panes.length);
+  // What a resize starts from, read when it starts: the pane widths as drawn (a narrowed row can
+  // draw a pane at its pixel floor, wider than its saved ratio) and the smallest share a pane may
+  // take. `null` when the panes overflow the row at their minimum width, where no ratio would show
+  // and resizing (reset included) is off.
+  const resizeStart = (): ResizeStart | null => {
+    const row = rowRef.current;
+    const min = feasibleMinFraction(row?.getBoundingClientRect().width ?? 0, split.panes.length);
+    if (row === null || min === null) return null;
+    return {
+      ratios: enforceMinFraction(measuredRatios(row, split.panes.length) ?? ratios, min),
+      min,
+    };
+  };
 
   // Children keep one order so the routed ChatView never remounts when focus moves between panes;
   // CSS `order` places each pane and divider in the split's sequence.
@@ -160,6 +185,7 @@ function SplitWorkspace(props: {
         <div
           key="route"
           data-split-pane-focused="true"
+          data-split-pane-slot={focusedIndex}
           // Layout containment makes the routed ChatView's fixed titlebar controls sit in this pane.
           className="relative flex min-h-0 flex-col [contain:layout]"
           style={paneStyle(focusedIndex)}
@@ -168,7 +194,8 @@ function SplitWorkspace(props: {
             aria-hidden
             className="pointer-events-none absolute inset-x-0 top-0 z-40 h-0.5 bg-primary"
           />
-          {routeSurvivorRef !== null ? (
+          {/* Under a modal the route stays put; the forward runs when the thread's route returns. */}
+          {routeSurvivorRef !== null && !background ? (
             <Navigate
               to="/$environmentId/$threadId"
               params={buildThreadRouteParams(routeSurvivorRef)}
@@ -183,6 +210,7 @@ function SplitWorkspace(props: {
           index === focusedIndex ? null : (
             <div
               key={scopedThreadKey(paneRef)}
+              data-split-pane-slot={index}
               className="relative flex min-h-0 flex-col border-l border-border [contain:layout]"
               style={paneStyle(index)}
             >
@@ -201,8 +229,7 @@ function SplitWorkspace(props: {
           <SplitResizeHandle
             key={`divider:${scopedThreadKey(pane)}`}
             order={index * 2 + 1}
-            ratios={ratios}
-            minFraction={minFraction}
+            resizeStart={resizeStart}
             onDrag={(startRatios, deltaPx, min) => {
               const width = rowRef.current?.getBoundingClientRect().width ?? 0;
               if (width > 0) {
@@ -216,8 +243,15 @@ function SplitWorkspace(props: {
               if (draft !== null && draft.splitId === split.id) setRatios(split.id, draft.ratios);
               setDraft(null);
             }}
-            onStep={(delta, min) => setRatios(split.id, resizeRatios(ratios, index, delta, min))}
-            onReset={() => setRatios(split.id, equalRatios(split.panes.length))}
+            onStep={(delta) => {
+              const start = resizeStart();
+              if (start !== null) {
+                setRatios(split.id, resizeRatios(start.ratios, index, delta, start.min));
+              }
+            }}
+            onReset={() => {
+              if (resizeStart() !== null) setRatios(split.id, equalRatios(split.panes.length));
+            }}
           />
         ))}
         {!background && split.panes.length < MAX_SPLIT_PANES ? (
@@ -250,19 +284,27 @@ function secondarySplitPaneFor(target: EventTarget | null): ScopedThreadRef | nu
   return key == null ? null : parseScopedThreadKey(key);
 }
 
-function replayKey(event: KeyboardEvent) {
+/**
+ * Presses `event`'s keys again on the page, for the routed chat, pinned to `command`: the command
+ * they resolved to in the secondary pane, so a binding whose `when` held there (such as
+ * `editableFocus` in its composer) is not resolved again under the page's focus.
+ */
+function replayKey(event: KeyboardEvent, command: KeybindingCommand) {
   const view = event.view ?? window;
   view.document.body.dispatchEvent(
-    new KeyboardEvent("keydown", {
-      key: event.key,
-      code: event.code,
-      metaKey: event.metaKey,
-      ctrlKey: event.ctrlKey,
-      altKey: event.altKey,
-      shiftKey: event.shiftKey,
-      bubbles: true,
-      cancelable: true,
-    }),
+    pinShortcutCommand(
+      new KeyboardEvent("keydown", {
+        key: event.key,
+        code: event.code,
+        metaKey: event.metaKey,
+        ctrlKey: event.ctrlKey,
+        altKey: event.altKey,
+        shiftKey: event.shiftKey,
+        bubbles: true,
+        cancelable: true,
+      }),
+      command,
+    ),
   );
 }
 
@@ -273,19 +315,24 @@ function useRouteOwnedShortcuts(
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the capture-phase scope that promotes a secondary pane for route-owned shortcuts
   useEffect(() => {
     if (background) return;
-    const promoteThenReplay = (event: KeyboardEvent) => {
+    const promoteThenReplay = (event: KeyboardEvent, command: KeybindingCommand) => {
       const paneRef = secondarySplitPaneFor(event.target);
       if (paneRef === null) return false;
       event.preventDefault();
       event.stopPropagation();
       if (event.repeat) return true;
       // The routed ChatView switches to the pane's thread in place; a frame after the route lands
-      // it handles the same key for that thread, with focus on the page rather than in a pane.
-      void focusPane(paneRef).then(() => window.requestAnimationFrame(() => replayKey(event)));
+      // it runs the same command for that thread.
+      void focusPane(paneRef).then(() =>
+        window.requestAnimationFrame(() => replayKey(event, command)),
+      );
       return true;
     };
     const commands = Object.fromEntries(
-      ROUTE_OWNED_COMMANDS.map((command) => [command, promoteThenReplay]),
+      ROUTE_OWNED_COMMANDS.map((command) => [
+        command,
+        (event: KeyboardEvent) => promoteThenReplay(event, command),
+      ]),
     );
     return registerCommands(
       {
@@ -302,23 +349,40 @@ function useRouteOwnedShortcuts(
   }, [background, focusPane]);
 }
 
+interface ResizeStart {
+  readonly ratios: ReadonlyArray<number>;
+  readonly min: number;
+}
+
+/** Each pane's drawn share of the row, in split order; `null` until every pane has a width. */
+function measuredRatios(row: HTMLElement, count: number): ReadonlyArray<number> | null {
+  const widths = Array.from({ length: count }, () => 0);
+  for (const pane of row.querySelectorAll<HTMLElement>(":scope > [data-split-pane-slot]")) {
+    const slot = Number(pane.dataset.splitPaneSlot);
+    if (Number.isInteger(slot) && slot >= 0 && slot < count) {
+      widths[slot] = pane.getBoundingClientRect().width;
+    }
+  }
+  const total = widths.reduce((sum, width) => sum + width, 0);
+  return widths.every((width) => width > 0) ? widths.map((width) => width / total) : null;
+}
+
 function SplitResizeHandle(props: {
   readonly order: number;
-  readonly ratios: ReadonlyArray<number>;
-  readonly minFraction: () => number | null;
+  readonly resizeStart: () => ResizeStart | null;
   readonly onDrag: (startRatios: ReadonlyArray<number>, deltaPx: number, min: number) => void;
   readonly onDragEnd: () => void;
-  readonly onStep: (delta: number, min: number) => void;
+  readonly onStep: (delta: number) => void;
   readonly onReset: () => void;
 }) {
   const drag = useRef<{ x: number; ratios: ReadonlyArray<number>; min: number } | null>(null);
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
-    const min = props.minFraction();
-    if (min === null) return;
+    const start = props.resizeStart();
+    if (start === null) return;
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
-    drag.current = { x: event.clientX, ratios: props.ratios, min };
+    drag.current = { x: event.clientX, ...start };
   };
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (drag.current === null) return;
@@ -347,8 +411,7 @@ function SplitResizeHandle(props: {
         const step = event.key === "ArrowLeft" ? -0.02 : event.key === "ArrowRight" ? 0.02 : 0;
         if (step === 0) return;
         event.preventDefault();
-        const min = props.minFraction();
-        if (min !== null) props.onStep(step, min);
+        props.onStep(step);
       }}
     >
       <div className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-transparent transition-colors group-hover:bg-primary/60 group-focus-visible:bg-primary" />
