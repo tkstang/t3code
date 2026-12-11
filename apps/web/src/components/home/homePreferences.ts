@@ -19,28 +19,42 @@ export function writeOpenHomeOnStart(value: boolean): void {
   } catch {}
 }
 
-// Set once the index route has made its startup decision in this page load, whatever it was.
+// The path this document loaded at, captured once by `startAppServices` right after the router
+// reads the address. Route components load lazily (autoCodeSplitting), so only bootstrap code
+// sees the document's own first location; a reload anywhere in the session is a new capture.
+let documentStartPathname: string | null = null;
+
+export function captureHomeStartupLocation(pathname: string): void {
+  documentStartPathname ??= pathname;
+}
+
+// Set once the index route has made its startup decision in this document, whatever it was.
 let startupDecisionMade = false;
 
 export function markHomeStartupHandled(): void {
   startupDecisionMade = true;
 }
 
-export function isHomeStartupHandled(): boolean {
-  return startupDecisionMade;
+/** This document's startup decision, read before `markHomeStartupHandled` consumes it. */
+export function readHomeStartup(enabled: boolean): boolean {
+  return isAppStartupLocation({
+    enabled,
+    handled: startupDecisionMade,
+    documentStartPathname,
+  });
 }
 
 /**
- * "Open on start" applies to app startup only: the index route on the session's first history
- * entry (TanStack's `__TSR_index` 0), and only the first time the index route decides. Returning
- * to `/` later pushes a new entry, so it keeps the normal draft landing.
+ * "Open on start" applies to app startup only: the document loaded at the index route (a fresh
+ * launch or a reload there, wherever it sits in history), and only the first time the index
+ * route decides. Reaching `/` later from another page keeps the normal draft landing.
  */
 export function isAppStartupLocation(input: {
   readonly enabled: boolean;
   readonly handled: boolean;
-  readonly historyIndex: number | undefined;
+  readonly documentStartPathname: string | null;
 }): boolean {
-  return input.enabled && !input.handled && (input.historyIndex ?? 0) === 0;
+  return input.enabled && !input.handled && input.documentStartPathname === "/";
 }
 
 /**
@@ -59,6 +73,8 @@ export function homeStartupAction(input: {
 
 /** Mod+Shift+0. Free in the 6042 default keybindings; mod+0 is zoom reset. */
 export function isHomeShortcut(event: KeyboardEvent, isMac: boolean): boolean {
+  // An IME composition owns its keys (keyCode 229 covers browsers that report it before isComposing).
+  if (event.isComposing || event.keyCode === 229) return false;
   const mod = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
   return mod && event.shiftKey && !event.altKey && (event.code === "Digit0" || event.key === "0");
 }
