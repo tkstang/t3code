@@ -65,6 +65,7 @@ function hitTest(
   const point = ghost;
   const grid = overlay.getBoundingClientRect();
   const inSplit = root.kind === "branch";
+  const scroller = inSplit ? overlay.closest("[data-split-grid]")?.parentElement : null;
   const host = inSplit
     ? [...(overlay.parentElement?.children ?? [])].find((pane) => {
         const rect = pane.getBoundingClientRect();
@@ -101,8 +102,10 @@ function hitTest(
     ref: paneRef,
     pane: { left: pane.left, top: pane.top, width: pane.width, height: bottom - pane.top },
     grid,
+    area: scroller ? { width: scroller.clientWidth, height: scroller.clientHeight } : grid,
     point,
-    dragged: refsWithRoom(root, ghost.refs),
+    dragged: ghost.refs,
+    placeable: refsWithRoom(root, ghost.refs),
   });
   if (drop === null) return null;
   const preview =

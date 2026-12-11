@@ -274,9 +274,7 @@ function SplitWorkspace(props: {
                   root={drawn}
                   size={size}
                   saved={split.root}
-                  onPreview={(next) =>
-                    setDraft(next === null ? null : { from: split.root, root: next })
-                  }
+                  onPreview={(from, next) => setDraft(next === null ? null : { from, root: next })}
                   onCommit={(from, next) => setRoot(split.id, from, next)}
                 />
               ))}
