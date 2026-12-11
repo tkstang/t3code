@@ -4,6 +4,26 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 
 import { INITIAL_SWIPE_TRACKER, trackSwipe, type SwipeTracker } from "./sidebarSpaces.logic";
 
+/**
+ * Ctrl+Alt+←/→ and Ctrl+Alt+0–9 only: Shift, Meta and key repeats are left to whoever else
+ * handles them. Alt changes event.key on macOS, so digits match the physical key.
+ */
+export function resolveSpaceShortcut(
+  event: Pick<
+    KeyboardEvent,
+    "defaultPrevented" | "ctrlKey" | "altKey" | "metaKey" | "shiftKey" | "repeat" | "key" | "code"
+  >,
+): { kind: "step"; direction: -1 | 1 } | { kind: "pick"; index: number } | null {
+  if (event.defaultPrevented || event.repeat) return null;
+  if (!event.ctrlKey || !event.altKey || event.metaKey || event.shiftKey) return null;
+  if (event.code === "ArrowLeft" || event.key === "ArrowLeft")
+    return { kind: "step", direction: -1 };
+  if (event.code === "ArrowRight" || event.key === "ArrowRight")
+    return { kind: "step", direction: 1 };
+  const digit = /^Digit([0-9])$/.exec(event.code)?.[1];
+  return digit === undefined ? null : { kind: "pick", index: Number(digit) };
+}
+
 /** True when something between the event target and the sidebar can itself scroll sideways. */
 function insideHorizontalScroller(target: EventTarget | null, container: HTMLElement): boolean {
   let node = target instanceof Element ? target : null;
@@ -26,8 +46,9 @@ function insideHorizontalScroller(target: EventTarget | null, container: HTMLEle
 export function useSpaceSwitchGestures(input: {
   readonly containerRef: RefObject<HTMLElement | null>;
   readonly swipeEnabled: boolean;
-  readonly onStep: (direction: -1 | 1) => void;
-  readonly onPick: (index: number) => void;
+  /** Returns whether a Space was selected, so only a shortcut that acts is consumed. */
+  readonly onStep: (direction: -1 | 1) => boolean;
+  readonly onPick: (index: number) => boolean;
 }) {
   const onStep = useStableCallback(input.onStep);
   const onPick = useStableCallback(input.onPick);
@@ -57,18 +78,10 @@ export function useSpaceSwitchGestures(input: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a window keydown listener for the Space shortcuts while mounted
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || !event.ctrlKey || !event.altKey || event.metaKey) return;
-      if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
-        event.preventDefault();
-        onStep(event.key === "ArrowLeft" ? -1 : 1);
-        return;
-      }
-      // Alt changes event.key on macOS; the physical digit row is stable.
-      const digit = /^Digit([0-9])$/.exec(event.code)?.[1];
-      if (digit !== undefined) {
-        event.preventDefault();
-        onPick(Number(digit));
-      }
+      const action = resolveSpaceShortcut(event);
+      if (action === null) return;
+      const acted = action.kind === "step" ? onStep(action.direction) : onPick(action.index);
+      if (acted) event.preventDefault();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);

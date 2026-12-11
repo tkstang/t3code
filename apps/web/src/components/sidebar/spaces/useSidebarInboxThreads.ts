@@ -1,54 +1,68 @@
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import type { EnvironmentId } from "@t3tools/contracts";
 
-import { filterAutomationThreads } from "./automationThreads.logic";
+import { automationThreadNeedsUser, resolveHiddenInboxKeys } from "./automationThreads.logic";
 import { useSidebarSpacesStore } from "./sidebarSpacesStore";
 import { useAutomationThreadKeys } from "./useAutomationThreadKeys";
+import type { SpaceRouteReveal } from "./useSpaceRouteReveal";
 
-type InboxThread = Pick<
-  EnvironmentThreadShell,
-  | "environmentId"
-  | "id"
-  | "pinnedAt"
-  | "hasPendingApprovals"
-  | "hasPendingUserInput"
-  | "hasActionableProposedPlan"
-  | "pendingSubagentRequest"
->;
+export interface SidebarInboxHiding {
+  /** Rows to take out of the sidebar sections after partitioning. */
+  readonly hiddenKeys: ReadonlySet<string>;
+  /** The hidden rows the automation badge counts. */
+  readonly automationKeys: ReadonlySet<string>;
+}
+
+const threadKey = (thread: Pick<EnvironmentThreadShell, "environmentId" | "id">) =>
+  scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
 
 /**
- * The one sidebar hook for the automation filter: takes the threads the sidebar would
- * list and returns what its sections should partition. Search always sees every thread.
+ * The one sidebar hook for the automation filter and a Space's in-place reveal: decides which
+ * of the sidebar's rows its sections leave out. The rows themselves still reach the partition,
+ * so the Working observer and Settled counts see them. Search always sees every thread.
  */
-export function useSidebarInboxThreads<T extends InboxThread>(input: {
-  readonly threads: ReadonlyArray<T>;
+export function useSidebarInboxThreads(input: {
+  readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly isSearching: boolean;
   readonly routeThreadKey: string | null;
-}): { readonly inboxThreads: ReadonlyArray<T>; readonly hiddenAutomationCount: number } {
+  readonly spaceReveal: Pick<SpaceRouteReveal, "revealProjectKey" | "spaceIsEmpty">;
+}): SidebarInboxHiding | null {
   const mode = useSidebarSpacesStore((state) => state.automationFilter);
   const includeAgentLaunched = useSidebarSpacesStore((state) => state.hideAgentLaunched);
+  const rowEnvironmentIds = [
+    ...new Set(input.threads.map((thread) => thread.environmentId)),
+  ].toSorted() as EnvironmentId[];
   const automationKeys = useAutomationThreadKeys({
     enabled: mode !== "show",
     includeAgentLaunched,
+    rowEnvironmentIds,
   });
-  if (mode === "show" || input.isSearching) {
-    return { inboxThreads: input.threads, hiddenAutomationCount: 0 };
-  }
-  const inboxThreads = filterAutomationThreads(input.threads, {
+  if (input.isSearching) return null;
+  const { revealProjectKey, spaceIsEmpty } = input.spaceReveal;
+  const hiddenAutomation = resolveHiddenInboxKeys(input.threads, {
     mode,
     automationKeys,
     routeThreadKey: input.routeThreadKey,
     describe: (thread) => ({
-      key: scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+      key: threadKey(thread),
       pinnedAt: thread.pinnedAt,
-      hasPendingApprovals: thread.hasPendingApprovals,
-      hasPendingUserInput: thread.hasPendingUserInput,
-      hasActionableProposedPlan: thread.hasActionableProposedPlan,
-      pendingSubagentRequest: thread.pendingSubagentRequest,
+      needsUser: automationThreadNeedsUser(thread),
     }),
   });
-  return {
-    inboxThreads,
-    hiddenAutomationCount: mode === "hide" ? input.threads.length - inboxThreads.length : 0,
-  };
+  if (!spaceIsEmpty && revealProjectKey === null) {
+    return hiddenAutomation.size === 0
+      ? null
+      : { hiddenKeys: hiddenAutomation, automationKeys: hiddenAutomation };
+  }
+  // An empty Space lists nothing; a revealed out-of-Space thread lists alone.
+  const hiddenKeys = new Set(hiddenAutomation);
+  for (const thread of input.threads) {
+    const key = threadKey(thread);
+    if (key === input.routeThreadKey) continue;
+    if (spaceIsEmpty || `${thread.environmentId}:${thread.projectId}` === revealProjectKey) {
+      hiddenKeys.add(key);
+    }
+  }
+  return { hiddenKeys, automationKeys: hiddenAutomation };
 }

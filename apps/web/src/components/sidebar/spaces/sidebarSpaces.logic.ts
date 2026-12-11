@@ -1,7 +1,7 @@
 /**
- * Custom (not upstream): a Space is a named set of the project filter's scope keys, written
- * through the filter's own setter so archived, missing and multi-host projects resolve as
- * before. The active Space is derived from the scope, never stored.
+ * Custom (not upstream): a Space is a named set of project filter keys, written through the
+ * filter's own setter. The selection is stored apart and holds while the filter still has the
+ * keys written for it, so a manual change reads as Custom; held keys are recomputed live.
  */
 
 export const ALL_SPACE_ID = "all";
@@ -17,8 +17,15 @@ export interface SidebarSpace {
 
 export type AutomationFilterMode = "show" | "hide" | "only";
 
+/** The Space the user picked and the project scope keys last written for it. */
+export interface SidebarSpaceSelection {
+  readonly spaceId: string;
+  readonly appliedKeys: ReadonlyArray<string>;
+}
+
 export interface SidebarSpacesState {
   readonly spaces: ReadonlyArray<SidebarSpace>;
+  readonly selection: SidebarSpaceSelection | null;
   readonly automationFilter: AutomationFilterMode;
   /** Agent-launched (MCP) threads count as automations too. */
   readonly hideAgentLaunched: boolean;
@@ -27,6 +34,7 @@ export interface SidebarSpacesState {
 
 export const DEFAULT_SIDEBAR_SPACES_STATE: SidebarSpacesState = {
   spaces: [],
+  selection: null,
   automationFilter: "show",
   hideAgentLaunched: false,
   swipeEnabled: true,
@@ -62,8 +70,19 @@ export function sanitizeSidebarSpacesState(value: unknown): SidebarSpacesState {
       ...(space.rest === true ? { rest: true } : {}),
     });
   }
+  const rawSelection =
+    raw.selection && typeof raw.selection === "object"
+      ? (raw.selection as Record<string, unknown>)
+      : null;
+  const selection =
+    rawSelection !== null &&
+    typeof rawSelection.spaceId === "string" &&
+    seen.has(rawSelection.spaceId)
+      ? { spaceId: rawSelection.spaceId, appliedKeys: sanitizeKeys(rawSelection.appliedKeys) }
+      : null;
   return {
     spaces,
+    selection,
     automationFilter: isAutomationFilterMode(raw.automationFilter)
       ? raw.automationFilter
       : DEFAULT_SIDEBAR_SPACES_STATE.automationFilter,
@@ -74,8 +93,8 @@ export function sanitizeSidebarSpacesState(value: unknown): SidebarSpacesState {
 
 /**
  * The project scope keys a Space selects. `pickableKeys` are the keys the project
- * filter can show now; a "rest" Space is computed from them, while a listed Space keeps
- * keys whose project has not loaded yet so the scope survives a slow environment.
+ * filter can show now; a "rest" Space is computed from them (and may be empty), while a
+ * listed Space keeps keys whose project has not loaded yet so the scope survives a slow host.
  */
 export function resolveSpaceScopeKeys(
   space: SidebarSpace,
@@ -86,9 +105,26 @@ export function resolveSpaceScopeKeys(
   const claimed = new Set(
     spaces.filter((other) => other.id !== space.id && !other.rest).flatMap((o) => o.projectKeys),
   );
-  const rest = pickableKeys.filter((key) => !claimed.has(key));
-  // Every project is claimed: an empty scope would read as All, so keep an impossible key.
-  return rest.length > 0 ? rest : [`space-empty:${space.id}`];
+  return pickableKeys.filter((key) => !claimed.has(key));
+}
+
+const EMPTY_SPACE_KEY_PREFIX = "space-empty:";
+
+/**
+ * The keys written to the project filter for a Space. An empty scope means All upstream, so
+ * a Space with no projects writes a key no project has; the sidebar then lists nothing.
+ */
+export function spaceSelectionKeys(
+  space: SidebarSpace,
+  spaces: ReadonlyArray<SidebarSpace>,
+  pickableKeys: ReadonlyArray<string>,
+): string[] {
+  const keys = resolveSpaceScopeKeys(space, spaces, pickableKeys);
+  return keys.length > 0 ? keys : [`${EMPTY_SPACE_KEY_PREFIX}${space.id}`];
+}
+
+export function isEmptySpaceScope(keys: ReadonlyArray<string>): boolean {
+  return keys.length === 1 && keys[0]!.startsWith(EMPTY_SPACE_KEY_PREFIX);
 }
 
 function sameKeySet(a: ReadonlyArray<string>, b: ReadonlyArray<string>): boolean {
@@ -97,23 +133,53 @@ function sameKeySet(a: ReadonlyArray<string>, b: ReadonlyArray<string>): boolean
   return b.every((key) => set.has(key));
 }
 
-/** The Space the current project scope matches: "all", a Space id, or null for a custom filter. */
+/** The selected Space while the project filter still holds the keys written for it. */
+export function resolveHeldSelection(
+  state: Pick<SidebarSpacesState, "spaces" | "selection">,
+  persistedScopeKeys: ReadonlyArray<string>,
+): { readonly space: SidebarSpace; readonly appliedKeys: ReadonlyArray<string> } | null {
+  const { selection } = state;
+  if (selection === null || !sameKeySet(selection.appliedKeys, persistedScopeKeys)) return null;
+  const space = state.spaces.find((candidate) => candidate.id === selection.spaceId);
+  return space === undefined ? null : { space, appliedKeys: selection.appliedKeys };
+}
+
+/**
+ * The pill to mark: the held selection; else All for an empty filter; else a listed Space whose
+ * stored keys equal the filter's (compared as stored, so an unavailable host cannot make two
+ * Spaces look alike); else null, a Custom filter.
+ */
 export function resolveActiveSpaceId(
-  spaces: ReadonlyArray<SidebarSpace>,
-  scopeKeys: ReadonlyArray<string>,
-  pickableKeys: ReadonlyArray<string>,
+  state: Pick<SidebarSpacesState, "spaces" | "selection">,
+  persistedScopeKeys: ReadonlyArray<string>,
 ): string | null {
-  if (scopeKeys.length === 0) return ALL_SPACE_ID;
-  // Unloaded keys are kept in the stored scope but the sidebar resolves them away, so
-  // compare against the keys that resolve too.
-  const pickable = new Set(pickableKeys);
-  const resolvable = (keys: ReadonlyArray<string>) => keys.filter((key) => pickable.has(key));
-  const current = resolvable(scopeKeys);
-  for (const space of spaces) {
-    const keys = resolveSpaceScopeKeys(space, spaces, pickableKeys);
-    if (sameKeySet(keys, scopeKeys) || sameKeySet(resolvable(keys), current)) return space.id;
-  }
-  return null;
+  const held = resolveHeldSelection(state, persistedScopeKeys);
+  if (held !== null) return held.space.id;
+  if (persistedScopeKeys.length === 0) return ALL_SPACE_ID;
+  const match = state.spaces.find(
+    (space) =>
+      !space.rest &&
+      space.projectKeys.length > 0 &&
+      sameKeySet(space.projectKeys, persistedScopeKeys),
+  );
+  return match?.id ?? null;
+}
+
+/**
+ * Keys to write so the held Space follows its projects live (a project connects, is created,
+ * or another Space claims it), or null when nothing changes. Nothing is written before any
+ * project has loaded, so startup does not flash an empty Space.
+ */
+export function planSpaceSync(
+  state: Pick<SidebarSpacesState, "spaces" | "selection">,
+  persistedScopeKeys: ReadonlyArray<string>,
+  pickableKeys: ReadonlyArray<string>,
+): string[] | null {
+  if (pickableKeys.length === 0) return null;
+  const held = resolveHeldSelection(state, persistedScopeKeys);
+  if (held === null) return null;
+  const desired = spaceSelectionKeys(held.space, state.spaces, pickableKeys);
+  return sameKeySet(desired, held.appliedKeys) ? null : desired;
 }
 
 /**
@@ -155,11 +221,18 @@ export function makeSpaceId(name: string, existing: ReadonlyArray<SidebarSpace>)
 export interface SwipeTracker {
   readonly accumulated: number;
   readonly lastAt: number;
+  /** Set by a gesture's first event: a vertical gesture never becomes a swipe. */
+  readonly axis: "x" | "y" | null;
   /** Fired this gesture; ignore events until a quiet gap. */
   readonly locked: boolean;
 }
 
-export const INITIAL_SWIPE_TRACKER: SwipeTracker = { accumulated: 0, lastAt: 0, locked: false };
+export const INITIAL_SWIPE_TRACKER: SwipeTracker = {
+  accumulated: 0,
+  lastAt: 0,
+  axis: null,
+  locked: false,
+};
 
 export interface SwipeOptions {
   /** Pixels of horizontal delta that make one swipe. */
@@ -188,19 +261,19 @@ export function trackSwipe(
 ): { readonly tracker: SwipeTracker; readonly move: -1 | 0 | 1 } {
   const gapEnded = sample.timeStamp - tracker.lastAt > options.quietMs;
   const base: SwipeTracker = gapEnded ? { ...INITIAL_SWIPE_TRACKER } : tracker;
-  if (base.locked) {
-    return { tracker: { ...base, lastAt: sample.timeStamp }, move: 0 };
-  }
-  // A mostly vertical event is a list scroll; it neither adds nor starts a swipe.
-  if (Math.abs(sample.deltaX) <= Math.abs(sample.deltaY)) {
-    return { tracker: { ...base, accumulated: 0, lastAt: sample.timeStamp }, move: 0 };
+  // The first event decides the gesture's axis; a list scroll that drifts sideways stays a scroll.
+  const axis =
+    base.axis ??
+    (Math.abs(sample.deltaX) > Math.abs(sample.deltaY) ? ("x" as const) : ("y" as const));
+  if (base.locked || axis === "y") {
+    return { tracker: { ...base, axis, lastAt: sample.timeStamp }, move: 0 };
   }
   const accumulated = base.accumulated + sample.deltaX;
   if (Math.abs(accumulated) >= options.threshold) {
     return {
-      tracker: { accumulated: 0, lastAt: sample.timeStamp, locked: true },
+      tracker: { accumulated: 0, lastAt: sample.timeStamp, axis, locked: true },
       move: accumulated > 0 ? 1 : -1,
     };
   }
-  return { tracker: { accumulated, lastAt: sample.timeStamp, locked: false }, move: 0 };
+  return { tracker: { accumulated, lastAt: sample.timeStamp, axis, locked: false }, move: 0 };
 }
