@@ -17,6 +17,7 @@ import {
   replacePane,
   sanitizeSplitPanesState,
   setSplitRatios,
+  splitKeepsRoute,
   type AddPaneResult,
   type SplitPanesState,
 } from "./splitPanes.logic";
@@ -91,3 +92,15 @@ export const useSplitPanesStore = create<SplitPanesStore>()(
     },
   ),
 );
+
+/**
+ * For upstream's archive and delete: whether a saved split takes the route when `ref`, the routed
+ * thread, leaves (with `alsoLeaving`). When it does, the split forwards the route to a pane that
+ * stays, and the thread action must not also open a draft or the sidebar's fallback thread.
+ */
+export function splitTakesRouteOnRemoval(
+  ref: ScopedThreadRef,
+  alsoLeaving: Iterable<ScopedThreadRef> = [],
+): boolean {
+  return splitKeepsRoute(useSplitPanesStore.getState(), ref, alsoLeaving);
+}

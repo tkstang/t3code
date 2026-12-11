@@ -5,6 +5,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   addPaneBeside,
   EMPTY_SPLIT_PANES_STATE,
+  enforceMinFraction,
   feasibleMinFraction,
   findSplitForThread,
   MAX_SPLIT_PANES,
@@ -16,6 +17,7 @@ import {
   resizeRatios,
   routeSurvivor,
   sanitizeSplitPanesState,
+  splitKeepsRoute,
   type SplitPanesState,
 } from "./splitPanes.logic";
 
@@ -106,6 +108,40 @@ describe("pixel-bounded resizing", () => {
   it("turns resizing off when the panes overflow the row at their minimum width", () => {
     expect(feasibleMinFraction(1200, 4)).toBeNull();
     expect(feasibleMinFraction(1280, 4)).toBe(0.25);
+  });
+
+  it("keeps every pane at the floor when ratios saved on a wider row are resized", () => {
+    // Saved at 1600px; the row is now 1000px, where a pane needs 0.32 of it.
+    const min = feasibleMinFraction(1000, 3)!;
+    const next = resizeRatios([0.5, 0.3, 0.2], 0, 0.05, min);
+    for (const value of next) expect(value).toBeGreaterThanOrEqual(min - 1e-9);
+    expect(next.reduce((sum, value) => sum + value, 0)).toBeCloseTo(1);
+    // The third pane, not part of the dragged pair, rose to the floor rather than staying at 0.2.
+    expect(next[2]).toBeCloseTo(min);
+  });
+
+  it("raises panes below the floor and takes the difference from the others in proportion", () => {
+    const next = enforceMinFraction([0.6, 0.3, 0.1], 0.2);
+    expect(next[2]).toBeCloseTo(0.2);
+    expect(next.reduce((sum, value) => sum + value, 0)).toBeCloseTo(1);
+    // 0.4 and 0.1 above the floor shrink to share 0.4: 0.32 and 0.08.
+    expect(next[0]).toBeCloseTo(0.52);
+    expect(next[1]).toBeCloseTo(0.28);
+    expect(enforceMinFraction([0.5, 0.5], 0.3)).toEqual([0.5, 0.5]);
+  });
+});
+
+describe("route ownership on removal", () => {
+  const state: SplitPanesState = { splits: [{ id: "s", panes: [a, b, c], ratios: [] }] };
+
+  it("is the split's while another pane stays", () => {
+    expect(splitKeepsRoute(state, a)).toBe(true);
+    expect(splitKeepsRoute(state, a, [b])).toBe(true);
+  });
+
+  it("is not the split's when every pane leaves or the thread is in no split", () => {
+    expect(splitKeepsRoute(state, a, [b, c])).toBe(false);
+    expect(splitKeepsRoute(state, d)).toBe(false);
   });
 });
 

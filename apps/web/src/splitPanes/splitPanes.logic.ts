@@ -67,9 +67,38 @@ export function feasibleMinFraction(
 }
 
 /**
- * Moves the divider after pane `index` by `delta` (a fraction of the row width). Neither pane of
- * the pair goes below `minFraction` (default: the fraction floor), so a pixel floor passed in from
- * `feasibleMinFraction` keeps every ratio one the row can actually draw.
+ * `ratios` renormalized to sum to 1 with every pane at least `minFraction` (capped at an equal
+ * share). Panes below the floor rise to it; the others give up the difference in proportion to
+ * how far each sits above the floor, so their order of size is kept.
+ */
+export function enforceMinFraction(
+  ratios: ReadonlyArray<number>,
+  minFraction: number,
+): ReadonlyArray<number> {
+  const count = ratios.length;
+  if (count === 0) return ratios;
+  const min = Math.max(0, Math.min(minFraction, 1 / count));
+  const valid = ratios.map((value) => (Number.isFinite(value) && value > 0 ? value : 0));
+  const sum = valid.reduce((total, value) => total + value, 0);
+  if (sum <= 0) return equalRatios(count);
+  const shares = valid.map((value) => value / sum);
+  const raised = shares.filter((value) => value < min).length;
+  if (raised === 0) return shares;
+  // What the panes above the floor share beyond it, before and after the low ones rise.
+  const surplus = shares.reduce((total, value) => total + (value >= min ? value - min : 0), 0);
+  const available = 1 - min * count;
+  const scale = surplus > 0 ? available / surplus : 0;
+  const keep = count - raised;
+  return shares.map((value) =>
+    value < min ? min : surplus > 0 ? min + (value - min) * scale : min + available / keep,
+  );
+}
+
+/**
+ * Moves the divider after pane `index` by `delta` (a fraction of the row width). No pane, in the
+ * pair or elsewhere, ends below `minFraction` (default: the fraction floor), so a pixel floor
+ * passed in from `feasibleMinFraction` keeps every ratio one the row can actually draw, even when
+ * the saved ratios came from a wider row.
  */
 export function resizeRatios(
   ratios: ReadonlyArray<number>,
@@ -79,12 +108,13 @@ export function resizeRatios(
 ): ReadonlyArray<number> {
   const count = ratios.length;
   if (index < 0 || index >= count - 1 || !Number.isFinite(delta)) return ratios;
-  const left = ratios[index]!;
-  const right = ratios[index + 1]!;
+  const floored = enforceMinFraction(ratios, minFraction);
+  const left = floored[index]!;
+  const right = floored[index + 1]!;
   const pair = left + right;
   const min = Math.min(minFraction, pair / 2);
   const nextLeft = Math.min(pair - min, Math.max(min, left + delta));
-  return ratios.map((value, i) =>
+  return floored.map((value, i) =>
     i === index ? nextLeft : i === index + 1 ? pair - nextLeft : value,
   );
 }
@@ -94,6 +124,22 @@ export function findSplitForThread(
   ref: ScopedThreadRef,
 ): SavedSplit | null {
   return state.splits.find((split) => split.panes.some((pane) => sameThread(pane, ref))) ?? null;
+}
+
+/**
+ * Whether the split takes the route when `ref`, the routed thread, leaves along with `alsoLeaving`:
+ * true when `ref` sits in a split with a pane that stays. That split forwards the route to the pane
+ * (see `routeSurvivor`), so nothing else should move the route when the thread goes.
+ */
+export function splitKeepsRoute(
+  state: SplitPanesState,
+  ref: ScopedThreadRef,
+  alsoLeaving: Iterable<ScopedThreadRef> = [],
+): boolean {
+  const split = findSplitForThread(state, ref);
+  if (split === null) return false;
+  const leaving = new Set([scopedThreadKey(ref), ...[...alsoLeaving].map(scopedThreadKey)]);
+  return split.panes.some((pane) => !leaving.has(scopedThreadKey(pane)));
 }
 
 /** Removes `ref` from whichever split holds it. A split left with one pane dissolves. */
