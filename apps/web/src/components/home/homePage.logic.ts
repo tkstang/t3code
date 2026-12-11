@@ -8,17 +8,19 @@ import type {
   ThreadId,
   ThreadPullRequestLink,
 } from "@t3tools/contracts";
+import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import type { EnvironmentShellStatus } from "@t3tools/client-runtime/state/shell";
 import {
   effectiveSnoozed,
-  hasUnseenRunFailure,
   type ThreadSnoozeShell,
 } from "@t3tools/client-runtime/state/thread-settled";
 import {
   hasUnseenCompletion,
-  resolveThreadListStatus,
+  resolveThreadListRowStatus,
   type ThreadListStatus,
 } from "@t3tools/client-runtime/state/thread-status";
+import * as DateTime from "effect/DateTime";
 
 export type HomeThread = Pick<
   EnvironmentThreadShell,
@@ -73,16 +75,34 @@ function isLive(thread: HomeThread): boolean {
   return thread.archivedAt == null && thread.deletedAt == null;
 }
 
+/**
+ * `status` is the sidebar row status (`resolveThreadListRowStatus`): a failed run the user has
+ * opened settles to ready, while a runtime failure with no failed run to date it stays failed.
+ */
 function waitingReason(thread: HomeThread, status: ThreadListStatus): WaitingReason | null {
   if (status === "approval" || status === "input" || status === "request") return status;
-  if (status === "failed" && hasUnseenRunFailure(thread)) return "failed";
-  if (status === "limited") return "limited";
+  if (status === "failed" || status === "limited") return status;
   if (status === "ready" && hasUnseenCompletion(thread)) return "finished";
   return null;
 }
 
+function pendingRequestAt(thread: HomeThread, userInput: boolean): string | null {
+  const request = thread.source?.pendingRuntimeRequest;
+  if (request == null || (request.kind === "user_input") !== userInput) return null;
+  return DateTime.formatIso(request.createdAt);
+}
+
 function waitingSince(thread: HomeThread, reason: WaitingReason): string | null {
-  if (reason === "input" && thread.pendingUserInputAt) return thread.pendingUserInputAt;
+  if (reason === "input") {
+    const askedAt = thread.pendingUserInputAt ?? pendingRequestAt(thread, true);
+    if (askedAt) return askedAt;
+  }
+  if (reason === "approval") {
+    const requestedAt = pendingRequestAt(thread, false);
+    if (requestedAt) return requestedAt;
+  }
+  // A runtime failure without a failed run: the run on record is older than the failure.
+  if (reason === "failed" && thread.latestRun?.status !== "failed") return thread.updatedAt;
   return thread.latestRun?.completedAt ?? thread.latestRun?.startedAt ?? thread.updatedAt;
 }
 
@@ -98,7 +118,7 @@ export function deriveWaitingForYou(
   const items: WaitingItem[] = [];
   for (const thread of threads) {
     if (!isLive(thread)) continue;
-    const reason = waitingReason(thread, resolveThreadListStatus(thread));
+    const reason = waitingReason(thread, resolveThreadListRowStatus(thread));
     if (reason === null) continue;
     if (reason === "finished" && options.includeFinished === false) continue;
     if (effectiveSnoozed(thread, { now: options.now })) continue;
@@ -158,6 +178,7 @@ export interface OpenPullRequestItem {
   readonly threads: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
+    readonly projectId: ProjectId;
     readonly title: string;
   }>;
   readonly updatedAt: string | null;
@@ -177,33 +198,39 @@ export function pullRequestAttention(link: ThreadPullRequestLink): PullRequestAt
   return "unknown";
 }
 
+interface PullRequestGroup {
+  /** The link with the freshest snapshot; a link without one only until a snapshot appears. */
+  link: ThreadPullRequestLink;
+  threads: Array<
+    OpenPullRequestItem["threads"][number] & { readonly updatedAt: string; projectId: ProjectId }
+  >;
+}
+
+function pullRequestKey(link: ThreadPullRequestLink): string {
+  return `${link.host}/${link.repository}#${link.number}`.toLowerCase();
+}
+
+/** Which snapshot is fresher; a link without a snapshot is never fresher than one with it. */
+function isFresherLink(candidate: ThreadPullRequestLink, current: ThreadPullRequestLink): boolean {
+  if (candidate.snapshot === null) return false;
+  if (current.snapshot === null) return true;
+  return compareIso(current.snapshot.syncedAt, candidate.snapshot.syncedAt) < 0;
+}
+
 /**
- * Open pull requests linked to live threads, deduplicated across threads and environments by
- * host, repository and number. Closed, merged and dismissed stack links are left out.
+ * Every pull request linked to a live thread, deduplicated across threads and environments by
+ * host, repository and number first, so the freshest read decides its state: a stale "open" in one
+ * environment cannot outvote a newer "merged" in another. Dismissed stack links are left out.
  */
-export function deriveOpenPullRequests(threads: ReadonlyArray<HomeThread>): OpenPullRequestItem[] {
-  const byKey = new Map<
-    string,
-    {
-      link: ThreadPullRequestLink;
-      threads: Array<OpenPullRequestItem["threads"][number] & { updatedAt: string }>;
-    }
-  >();
+function groupPullRequests(threads: ReadonlyArray<HomeThread>): Map<string, PullRequestGroup> {
+  const byKey = new Map<string, PullRequestGroup>();
   for (const thread of threads) {
     if (!isLive(thread)) continue;
     for (const link of thread.pullRequests ?? []) {
       if (link.source === "stack-dismissed") continue;
-      if (link.snapshot !== null && link.snapshot.state !== "open") continue;
-      const key = `${link.host}/${link.repository}#${link.number}`.toLowerCase();
+      const key = pullRequestKey(link);
       const entry = byKey.get(key) ?? { link, threads: [] };
-      // Keep the freshest snapshot when two threads carry different reads of one pull request.
-      if (
-        link.snapshot !== null &&
-        (entry.link.snapshot === null ||
-          compareIso(entry.link.snapshot.syncedAt, link.snapshot.syncedAt) < 0)
-      ) {
-        entry.link = link;
-      }
+      if (isFresherLink(link, entry.link)) entry.link = link;
       if (
         !entry.threads.some(
           (t) => t.environmentId === thread.environmentId && t.threadId === thread.id,
@@ -212,6 +239,7 @@ export function deriveOpenPullRequests(threads: ReadonlyArray<HomeThread>): Open
         entry.threads.push({
           environmentId: thread.environmentId,
           threadId: thread.id,
+          projectId: thread.projectId,
           title: thread.title,
           updatedAt: thread.updatedAt,
         });
@@ -219,24 +247,35 @@ export function deriveOpenPullRequests(threads: ReadonlyArray<HomeThread>): Open
       byKey.set(key, entry);
     }
   }
+  return byKey;
+}
+
+/**
+ * Open pull requests: those whose freshest known snapshot says open. A pull request no thread has
+ * a snapshot for yet is unknown, not open; `countUnsyncedPullRequests` counts those.
+ */
+export function deriveOpenPullRequests(threads: ReadonlyArray<HomeThread>): OpenPullRequestItem[] {
   const items: OpenPullRequestItem[] = [];
-  for (const [key, { link, threads: linked }] of byKey) {
+  for (const [key, { link, threads: linked }] of groupPullRequests(threads)) {
+    const snapshot = link.snapshot;
+    if (snapshot === null || snapshot.state !== "open") continue;
     linked.sort((a, b) => compareIsoDesc(a.updatedAt, b.updatedAt));
     items.push({
       key,
       url: link.url,
       repository: link.repository,
       number: link.number,
-      title: link.snapshot?.title ?? `${link.repository}#${link.number}`,
-      isDraft: link.snapshot?.isDraft ?? false,
+      title: snapshot.title,
+      isDraft: snapshot.isDraft,
       attention: pullRequestAttention(link),
-      checks: link.snapshot?.checksState ?? null,
-      threads: linked.map(({ environmentId, threadId, title }) => ({
+      checks: snapshot.checksState ?? null,
+      threads: linked.map(({ environmentId, threadId, projectId, title }) => ({
         environmentId,
         threadId,
+        projectId,
         title,
       })),
-      updatedAt: link.snapshot?.updatedAt ?? null,
+      updatedAt: snapshot.updatedAt,
     });
   }
   return items.sort(
@@ -247,12 +286,41 @@ export function deriveOpenPullRequests(threads: ReadonlyArray<HomeThread>): Open
   );
 }
 
+/** Linked pull requests no environment has synced yet, so their state is unknown. */
+export function countUnsyncedPullRequests(threads: ReadonlyArray<HomeThread>): number {
+  let count = 0;
+  for (const { link } of groupPullRequests(threads).values()) {
+    if (link.snapshot === null) count += 1;
+  }
+  return count;
+}
+
+/**
+ * What the badge says about a task's latest run. Scheduled-task status is dispatch status: the
+ * server marks a run succeeded once it started the thread or sent the message, whatever the
+ * agent then did. A policy block is its own state, never folded into a run result.
+ */
+export type AutomationRunBadge = "blocked" | "failed" | "running" | "dispatched";
+
+export function automationRunBadge(
+  task: Pick<ScheduledTask, "lastRunStatus" | "blockedByPolicy">,
+): AutomationRunBadge | null {
+  if (task.blockedByPolicy !== undefined) return "blocked";
+  if (task.lastRunStatus === "failed") return "failed";
+  if (task.lastRunStatus === "running") return "running";
+  if (task.lastRunStatus === "succeeded") return "dispatched";
+  return null;
+}
+
 export interface AutomationRunItem {
   readonly environmentId: EnvironmentId;
   readonly taskId: ScheduledTask["id"];
   readonly title: string;
   readonly enabled: boolean;
   readonly status: ScheduledTask["lastRunStatus"];
+  readonly badge: AutomationRunBadge;
+  /** Why it cannot run (policy), kept apart from the last run's dispatch error. */
+  readonly blockedReason: string | null;
   readonly lastRunAt: string | null;
   readonly nextRunAt: string | null;
   readonly error: string | null;
@@ -262,7 +330,8 @@ export interface AutomationRunItem {
 }
 
 /**
- * Scheduled tasks across environments that have run, newest run first, limited to `limit`.
+ * The latest run of each current scheduled task across environments (the server keeps no run
+ * history), newest first, limited to `limit`. Tasks that never ran are left out unless blocked.
  * Failed, blocked and running tasks come first so a quiet success never hides a broken job.
  */
 export function deriveRecentAutomationRuns(
@@ -275,21 +344,21 @@ export function deriveRecentAutomationRuns(
   const items: AutomationRunItem[] = [];
   for (const { environmentId, tasks } of tasksByEnvironment) {
     for (const task of tasks) {
-      if (task.lastRunStatus === "never" && task.blockedByPolicy === undefined) continue;
+      const badge = automationRunBadge(task);
+      if (badge === null) continue;
       items.push({
         environmentId,
         taskId: task.id,
         title: task.title,
         enabled: task.enabled,
         status: task.lastRunStatus,
+        badge,
+        blockedReason: task.blockedByPolicy ?? null,
         lastRunAt: task.lastRunAt,
         nextRunAt: task.nextRunAt,
-        error: task.blockedByPolicy ?? task.lastRunError,
+        error: task.lastRunError,
         threadId: task.threadId,
-        needsLook:
-          task.lastRunStatus === "failed" ||
-          task.lastRunStatus === "running" ||
-          task.blockedByPolicy !== undefined,
+        needsLook: badge !== "dispatched",
       });
     }
   }
@@ -299,6 +368,69 @@ export function deriveRecentAutomationRuns(
         Number(b.needsLook) - Number(a.needsLook) || compareIsoDesc(a.lastRunAt, b.lastRunAt),
     )
     .slice(0, options.limit);
+}
+
+/**
+ * How much of one environment's data a panel can trust. `stale` is cached data that is not live
+ * (offline, or a resync in flight); `unavailable` is a disconnected environment or a failed read.
+ */
+export type FeedState = "loading" | "unavailable" | "stale" | "ready";
+
+const CONNECTING_PHASES: ReadonlySet<EnvironmentConnectionPhase> = new Set([
+  "available",
+  "connecting",
+  "reconnecting",
+  "connected",
+]);
+
+export function shellFeedState(input: {
+  readonly phase: EnvironmentConnectionPhase;
+  readonly shellStatus: EnvironmentShellStatus;
+  readonly hasSnapshot: boolean;
+}): FeedState {
+  if (input.shellStatus === "live") return "ready";
+  if (input.hasSnapshot) return "stale";
+  return CONNECTING_PHASES.has(input.phase) ? "loading" : "unavailable";
+}
+
+export function taskFeedState(input: {
+  readonly phase: EnvironmentConnectionPhase;
+  /** The live task subscription's result, or null while the environment is not connected. */
+  readonly result: "initial" | "success" | "failure" | null;
+}): FeedState {
+  if (input.result === "success") return "ready";
+  if (input.result === "failure") return "unavailable";
+  return CONNECTING_PHASES.has(input.phase) ? "loading" : "unavailable";
+}
+
+export type FeedCoverage =
+  | { readonly kind: "complete" }
+  | { readonly kind: "loading" }
+  | { readonly kind: "unavailable" }
+  | {
+      readonly kind: "partial";
+      readonly loading: ReadonlyArray<string>;
+      readonly stale: ReadonlyArray<string>;
+      readonly unavailable: ReadonlyArray<string>;
+    };
+
+/**
+ * Whether an empty panel may say "nothing here". Only `complete` may: a cold start is `loading`,
+ * and an environment with nothing loaded (or no environment at all) is `unavailable`.
+ */
+export function summarizeFeedCoverage(
+  feeds: ReadonlyArray<{ readonly label: string; readonly state: FeedState }>,
+): FeedCoverage {
+  const by = (state: FeedState) => feeds.filter((feed) => feed.state === state).map((f) => f.label);
+  const loading = by("loading");
+  const stale = by("stale");
+  const unavailable = by("unavailable");
+  const withData = feeds.length - loading.length - unavailable.length;
+  if (feeds.length > 0 && loading.length === 0 && stale.length === 0 && unavailable.length === 0) {
+    return { kind: "complete" };
+  }
+  if (withData === 0) return loading.length > 0 ? { kind: "loading" } : { kind: "unavailable" };
+  return { kind: "partial", loading, stale, unavailable };
 }
 
 /** Ascending by ISO time; nulls last. */
