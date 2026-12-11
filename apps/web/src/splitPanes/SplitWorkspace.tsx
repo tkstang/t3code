@@ -1,30 +1,23 @@
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { KeybindingCommand, ScopedThreadRef } from "@t3tools/contracts";
 import { Navigate, useNavigate } from "@tanstack/react-router";
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-  type ReactNode,
-} from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 
+import { startPaletteThreadDrag } from "../components/CommandPalette.drag";
 import { ThreadRouteView } from "../components/ThreadRouteView";
 import { sideChatShortcutOwner } from "../components/chat/useChatShortcuts";
-import { SidebarInset } from "../components/ui/sidebar";
 import { toastManager } from "../components/ui/toast";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { pinShortcutCommand } from "../keybindings";
 import { observeResize } from "../lib/observeResize";
 import { registerCommands } from "../shortcuts/dispatcher";
-import { readThreadShell } from "../state/entities";
+import { readThreadShell, useQuietThreadShell } from "../state/entities";
 import { buildThreadRouteParams, type ThreadRouteTarget } from "../threadRoutes";
 import {
   findSplitForThread,
-  MAX_SPLIT_PANES,
   panesOf,
+  refsWithRoom,
   routeSurvivor,
   type SavedSplit,
 } from "./splitPanes.logic";
@@ -38,7 +31,6 @@ import {
   type FracRect,
   gridSize,
   leaf,
-  leavesOf,
   type PaneNode,
   pathOf,
   previewPlacement,
@@ -87,48 +79,38 @@ export function SplitAwareThreadRouteView(props: {
 
   useOptionClickToSplit(wide && !background ? shownRef : null);
 
-  let body: ReactNode;
-  if (forwardTo !== null && !background) {
-    // The routed pane's thread left its split (archived, deleted or moved): the route goes to the
-    // pane that takes its place, instead of upstream's missing-thread view sending it home.
-    body = (
-      <Navigate to="/$environmentId/$threadId" params={buildThreadRouteParams(forwardTo)} replace />
-    );
-  } else if (shownRef === null || shownSplit === null || !wide) {
-    body = (
-      <>
-        <ThreadRouteView target={shownTarget} background={background} />
-        {shownRef !== null && wide && !background ? (
-          <SplitDropOverlay root={leaf(shownRef)} routeRef={shownRef} />
-        ) : null}
-      </>
-    );
-  } else {
-    body = (
-      <SplitWorkspace
-        split={shownSplit}
-        routeRef={shownRef}
-        target={shownTarget}
-        background={background}
-      />
-    );
-  }
   return (
     <>
       <SplitLifecycleReconciler routeKey={routeKey} />
-      {body}
+      {forwardTo !== null && !background ? (
+        // The routed pane's thread left its split (archived, deleted or moved): the route goes to
+        // the pane that takes its place, instead of upstream's missing-thread view sending it home.
+        <Navigate
+          to="/$environmentId/$threadId"
+          params={buildThreadRouteParams(forwardTo)}
+          replace
+        />
+      ) : (
+        <SplitWorkspace
+          split={wide ? shownSplit : null}
+          routeRef={shownRef}
+          target={shownTarget}
+          background={background}
+          droppable={wide && !background}
+        />
+      )}
     </>
   );
 }
 
-/** The grid area's size, or null before the first measurement. */
-function useAreaSize() {
+/** The grid area's size while there is a grid, or null before the first measurement. */
+function useAreaSize(active: boolean) {
   const ref = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState<PxSize | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows the split area's size in the DOM, which the pane minimums depend on
   useLayoutEffect(() => {
     const area = ref.current;
-    if (area === null) return;
+    if (area === null || !active) return;
     const read = () =>
       setSize((current) =>
         current?.width === area.clientWidth && current.height === area.clientHeight
@@ -137,8 +119,8 @@ function useAreaSize() {
       );
     read();
     return observeResize(area, read);
-  }, []);
-  return [ref, size] as const;
+  }, [active]);
+  return [ref, active ? size : null] as const;
 }
 
 const percent = (fraction: number) => `${fraction * 100}%`;
@@ -166,45 +148,53 @@ function paneStyle(rect: FracRect): CSSProperties {
 // Upstream sizes its inset to the window; here it fills the pane. A header below the top row must
 // not drag the window (`initial`, as `.drag-region` in index.css explains).
 const PANE_CLASS =
-  "absolute flex min-h-0 min-w-0 flex-col overflow-hidden border-border [contain:layout] data-[split-inner-x=true]:border-l data-[split-inner-y=true]:border-t data-[split-inner-y=true]:[&_.drag-region]:[-webkit-app-region:initial] [&>[data-slot=sidebar-inset]]:h-full!";
+  "absolute flex min-h-0 min-w-0 flex-col overflow-hidden border-border [contain:layout] data-[split-inner-x=true]:border-l data-[split-inner-y=true]:border-t data-[split-inner-y=true]:[&_.drag-region]:[-webkit-app-region:initial]! [&>[data-slot=sidebar-inset]]:h-full!";
 
+/**
+ * The routed thread alone, or with the other panes of its split around it. Both are one element
+ * tree, whose wrappers have no box of their own while the thread is alone, so a split that opens or
+ * closes around a chat never remounts it.
+ */
 function SplitWorkspace(props: {
-  readonly split: SavedSplit;
-  readonly routeRef: ScopedThreadRef;
+  readonly split: SavedSplit | null;
+  readonly routeRef: ScopedThreadRef | null;
   readonly target: ThreadRouteTarget;
   readonly background: boolean;
+  readonly droppable: boolean;
 }) {
-  const { split, routeRef, target, background } = props;
+  const { split, routeRef, target, background, droppable } = props;
   const navigate = useNavigate();
-  const [areaRef, area] = useAreaSize();
-  const routeKey = scopedThreadKey(routeRef);
+  const removeThread = useSplitPanesStore((state) => state.removeThread);
+  const dissolve = useSplitPanesStore((state) => state.dissolve);
+  const setRoot = useSplitPanesStore((state) => state.setRoot);
+  const focusPane = useStableCallback((ref: ScopedThreadRef) =>
+    navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) }),
+  );
+  useRouteOwnedShortcuts(focusPane, split === null || background);
+  const [areaRef, area] = useAreaSize(split !== null);
   // A divider drag draws from this draft and writes the store once, on release.
   const [draft, setDraft] = useState<{ readonly from: PaneNode; readonly root: PaneNode } | null>(
     null,
   );
-  const saved = draft !== null && draft.from === split.root ? draft.root : split.root;
-  const size = area === null ? null : gridSize(saved, area);
-  // Drawn weights: a pane saved under its minimum, on a larger window, is drawn at it.
-  const root = size === null ? saved : fitTree(saved, size);
-  const { panes: rects, dividers } = treeGeometry(root);
-  const setRoot = useSplitPanesStore((state) => state.setRoot);
-  const removeThread = useSplitPanesStore((state) => state.removeThread);
-  const dissolve = useSplitPanesStore((state) => state.dissolve);
-  const focusPane = useStableCallback((ref: ScopedThreadRef) =>
-    navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) }),
-  );
-  useRouteOwnedShortcuts(focusPane, background);
   // Read in render from the atoms the routed view reads, so a routed thread that is archived,
   // deleted or moved never reaches upstream's missing-thread handling (which navigates home): the
   // route moves to the surviving pane instead, and the lifecycle reconciler updates the split.
-  const routeLifecycle = usePaneLifecycle(routeRef);
-  const routeSurvivorRef =
-    routeLifecycle.verdict === null
+  const { verdict } = usePaneLifecycle(split === null ? null : routeRef);
+  const routeKey = routeRef === null ? null : scopedThreadKey(routeRef);
+  const survivor =
+    split === null || routeRef === null || routeKey === null || verdict === null
       ? null
-      : routeSurvivor(split, routeRef, new Map([[routeKey, routeLifecycle.verdict]]));
+      : routeSurvivor(split, routeRef, new Map([[routeKey, verdict]]));
 
-  const paneProps = (key: string) => {
-    const rect = rects.get(key)!;
+  const saved =
+    split === null ? null : draft !== null && draft.from === split.root ? draft.root : split.root;
+  const size = saved === null || area === null ? null : gridSize(saved, area);
+  // Drawn weights: a pane saved under its minimum, on a larger window, is drawn at it.
+  const drawn = saved !== null && size !== null ? fitTree(saved, size) : saved;
+  const geometry = drawn === null ? null : treeGeometry(drawn);
+  const paneProps = (key: string | null) => {
+    const rect = key === null ? undefined : geometry?.panes.get(key);
+    if (rect === undefined) return { className: "contents" };
     return {
       "data-split-slot": key,
       "data-split-inner-x": rect.x > 1e-6,
@@ -214,67 +204,107 @@ function SplitWorkspace(props: {
     };
   };
   // Panes are flat siblings, never nested like the tree, and the routed one keeps one key, so no
-  // change of layout or focus remounts a chat. Known limit: upstream's right panel picks inline or
-  // sheet by window width, not pane width, so it can squeeze a narrow routed pane.
+  // change of layout remounts a chat. Known limit: upstream's right panel picks inline or sheet by
+  // window width, not pane width, so it can squeeze a narrow routed pane.
   return (
-    <SidebarInset
-      className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh"
+    <div
+      className={
+        split === null
+          ? "contents"
+          : "relative flex h-svh min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden overscroll-y-none bg-background md:h-dvh"
+      }
+      // What upstream measures as the main area: alone, the routed view's own inset is it.
+      data-slot={split === null ? undefined : "sidebar-inset"}
       inert={background}
     >
-      <div ref={areaRef} className="relative min-h-0 min-w-0 flex-1 overflow-auto">
+      <div
+        ref={areaRef}
+        className={split === null ? "contents" : "relative min-h-0 min-w-0 flex-1 overflow-auto"}
+      >
         <div
-          data-split-grid
-          className="relative"
-          style={size === null ? { width: "100%", height: "100%" } : { ...size }}
+          data-split-grid={split === null ? undefined : true}
+          className={split === null ? "contents" : "relative"}
+          style={split === null ? undefined : (size ?? { width: "100%", height: "100%" })}
         >
-          <div key="route" data-split-pane-focused="true" {...paneProps(routeKey)}>
-            <div
-              aria-hidden
-              className="pointer-events-none absolute inset-x-0 top-0 z-40 h-0.5 bg-primary"
-            />
+          <div
+            key="route"
+            data-split-pane-focused={split === null ? undefined : true}
+            {...paneProps(routeKey)}
+          >
+            {split === null ? null : (
+              <div
+                aria-hidden
+                className="pointer-events-none absolute inset-x-0 top-0 z-40 h-0.5 bg-primary"
+              />
+            )}
             {/* Under a modal the route stays put; the forward runs when the thread's route returns. */}
-            {routeSurvivorRef !== null && !background ? (
+            {survivor !== null && !background ? (
               <Navigate
                 to="/$environmentId/$threadId"
-                params={buildThreadRouteParams(routeSurvivorRef)}
+                params={buildThreadRouteParams(survivor)}
                 replace
               />
             ) : (
               <ThreadRouteView target={target} background={background} />
             )}
+            {split === null || routeRef === null ? null : <RoutedPaneGrip threadRef={routeRef} />}
           </div>
-          {panesOf(split).map((paneRef) => {
-            const key = scopedThreadKey(paneRef);
-            return key === routeKey ? null : (
-              <div key={key} {...paneProps(key)}>
-                <SplitSecondaryPane
-                  threadRef={paneRef}
-                  background={background}
-                  onFocus={() => void focusPane(paneRef)}
-                  onRemove={() => removeThread(paneRef)}
-                  onUnsplit={() => dissolve(split.id)}
-                />
-              </div>
-            );
-          })}
-          {size === null
+          {split === null
             ? null
-            : dividers.map((divider) => (
+            : panesOf(split).map((paneRef) => {
+                const key = scopedThreadKey(paneRef);
+                return key === routeKey ? null : (
+                  <div key={key} {...paneProps(key)}>
+                    <SplitSecondaryPane
+                      threadRef={paneRef}
+                      background={background}
+                      onFocus={() => void focusPane(paneRef)}
+                      onRemove={() => removeThread(paneRef)}
+                      onUnsplit={() => dissolve(split.id)}
+                    />
+                  </div>
+                );
+              })}
+          {split === null || drawn === null || size === null
+            ? null
+            : geometry?.dividers.map((divider) => (
                 <SplitDivider
                   key={`${divider.path.join(".")}:${divider.index}`}
                   divider={divider}
-                  root={root}
+                  root={drawn}
                   size={size}
+                  saved={split.root}
                   onPreview={(next) =>
                     setDraft(next === null ? null : { from: split.root, root: next })
                   }
-                  onCommit={(next) => setRoot(split.id, next)}
+                  onCommit={(from, next) => setRoot(split.id, from, next)}
                 />
               ))}
-          {background ? null : <SplitDropOverlay root={root} routeRef={routeRef} />}
+          {droppable && routeRef !== null ? (
+            <SplitDropOverlay root={split?.root ?? leaf(routeRef)} routeRef={routeRef} />
+          ) : null}
         </div>
       </div>
-    </SidebarInset>
+    </div>
+  );
+}
+
+/**
+ * Drags the routed pane, as a secondary pane's title does. Its header is upstream's and drags the
+ * window, so this is a handle over it, last in the pane so its no-drag area wins.
+ */
+function RoutedPaneGrip(props: { readonly threadRef: ScopedThreadRef }) {
+  const { threadRef } = props;
+  const title = useQuietThreadShell(threadRef)?.title ?? SPLIT_COPY.thread;
+  return (
+    <div
+      aria-hidden
+      data-split-grip
+      className="group absolute top-0 left-1/2 z-40 flex h-4 w-14 -translate-x-1/2 cursor-grab touch-none justify-center pt-1.5 [-webkit-app-region:no-drag]"
+      onPointerDown={(event) => startPaletteThreadDrag(event.nativeEvent, threadRef, title)}
+    >
+      <div className="h-1 w-8 rounded-full bg-muted-foreground/40 group-hover:bg-muted-foreground" />
+    </div>
   );
 }
 
@@ -385,7 +415,7 @@ function useOptionClickToSplit(anchor: ScopedThreadRef | null) {
     if (split && pathOf(split.root, clicked) !== null) return;
     event.preventDefault();
     event.stopPropagation();
-    const placement = roomBeside(split?.root ?? leaf(anchor), anchor);
+    const placement = roomBeside(split?.root ?? leaf(anchor), anchor, clicked);
     if (placement === null || place(anchor, [clicked], placement) === 0) {
       toastManager.add({ type: "warning", title: SPLIT_COPY.noRoom });
     }
@@ -398,18 +428,19 @@ function useOptionClickToSplit(anchor: ScopedThreadRef | null) {
 }
 
 /** Half of the anchor's pane: its right, or below it when it is taller than wide. Null: no room. */
-function roomBeside(root: PaneNode, anchor: ScopedThreadRef) {
+function roomBeside(root: PaneNode, anchor: ScopedThreadRef, clicked: ScopedThreadRef) {
   const path = pathOf(root, anchor);
-  const area = document
-    .querySelector<HTMLElement>("[data-split-grid], [data-slot='sidebar-inset']")
-    ?.getBoundingClientRect();
-  if (path === null || area === undefined || leavesOf(root).length >= MAX_SPLIT_PANES) return null;
-  const fitted = fitTree(root, area);
-  const rect = treeGeometry(fitted).panes.get(scopedThreadKey(anchor))!;
+  const refs = refsWithRoom(root, [clicked]);
+  const area = (
+    document.querySelector("[data-split-grid]") ??
+    document.querySelector('[data-slot="sidebar-inset"]')
+  )?.getBoundingClientRect();
+  if (path === null || area === undefined || refs.length === 0) return null;
+  const rect = treeGeometry(fitTree(root, area)).panes.get(scopedThreadKey(anchor))!;
   const tall = rect.h * area.height > rect.w * area.width;
   return (
     (tall ? (["bottom", "right"] as const) : (["right", "bottom"] as const))
       .map((side) => ({ mode: "half", path, side }) as const)
-      .find((placement) => previewPlacement(fitted, placement, area) !== null) ?? null
+      .find((placement) => previewPlacement(root, placement, refs, area) !== null) ?? null
   );
 }

@@ -6,6 +6,7 @@ import {
   leavesOf,
   mapLeaves,
   normalize,
+  pathOf,
   type PaneChild,
   type PaneNode,
   type Placement,
@@ -70,6 +71,24 @@ export function removeThreadFromSplits(
   return withoutThreads(state, new Set([scopedThreadKey(ref)]));
 }
 
+/** The dropped threads that can have a pane in `root`: those open in it, and new ones to the cap. */
+export function refsWithRoom(
+  root: PaneNode,
+  dropped: ReadonlyArray<ScopedThreadRef>,
+): ReadonlyArray<ScopedThreadRef> {
+  const open = new Set(leavesOf(root).map((node) => scopedThreadKey(node.ref)));
+  let room = MAX_SPLIT_PANES - open.size;
+  const seen = new Set<string>();
+  return dropped.filter((ref) => {
+    const key = scopedThreadKey(ref);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    if (open.has(key)) return true;
+    room -= 1;
+    return room >= 0;
+  });
+}
+
 export interface PlaceResult {
   readonly state: SplitPanesState;
   /** How many of the dropped threads have a pane where they were dropped. */
@@ -90,20 +109,10 @@ export function placeThreads(
 ): PlaceResult {
   const current = findSplitForThread(state, anchor);
   const root = current?.root ?? leaf(anchor);
-  const open = new Set(leavesOf(root).map((node) => scopedThreadKey(node.ref)));
-  let room = MAX_SPLIT_PANES - open.size;
-  const seen = new Set<string>();
-  const refs = dropped.filter((ref) => {
-    const key = scopedThreadKey(ref);
-    if (seen.has(key)) return false;
-    seen.add(key);
-    if (open.has(key)) return true;
-    room -= 1;
-    return room >= 0;
-  });
+  const refs = refsWithRoom(root, dropped);
   const next = placeRefs(root, placement, refs);
   if (next?.kind !== "branch") return { state, placed: 0 };
-  const arriving = new Set(refs.map(scopedThreadKey).filter((key) => !open.has(key)));
+  const arriving = new Set(refs.filter((ref) => pathOf(root, ref) === null).map(scopedThreadKey));
   const others = withoutThreads(state, arriving);
   return {
     state: {
@@ -140,13 +149,17 @@ export function replacePane(
   };
 }
 
+/** Saves a resized layout, unless the split has changed since `from`, the layout it resized. */
 export function setSplitRoot(
   state: SplitPanesState,
   splitId: string,
+  from: PaneNode,
   root: PaneNode,
 ): SplitPanesState {
   return {
-    splits: state.splits.map((split) => (split.id === splitId ? { ...split, root } : split)),
+    splits: state.splits.map((split) =>
+      split.id === splitId && split.root === from ? { ...split, root } : split,
+    ),
   };
 }
 
@@ -237,18 +250,18 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
  */
 export function sanitizeSplitPanesState(raw: unknown): SplitPanesState {
   if (!isRecord(raw) || !Array.isArray(raw.splits)) return EMPTY_SPLIT_PANES_STATE;
-  const seen = new Set<string>();
+  const taken = new Set<string>();
   const readSplit = (entry: unknown): SavedSplit[] => {
     if (!isRecord(entry) || typeof entry.id !== "string") return [];
-    let count = 0;
+    const own = new Set<string>();
     const readLeaf = (value: unknown): PaneNode | null => {
       if (!isRecord(value)) return null;
       const { environmentId, threadId } = value;
       if (typeof environmentId !== "string" || typeof threadId !== "string") return null;
       const ref = scopeThreadRef(environmentId as EnvironmentId, threadId as ThreadId);
-      if (seen.has(scopedThreadKey(ref)) || count >= MAX_SPLIT_PANES) return null;
-      seen.add(scopedThreadKey(ref));
-      count += 1;
+      const key = scopedThreadKey(ref);
+      if (taken.has(key) || own.has(key) || own.size >= MAX_SPLIT_PANES) return null;
+      own.add(key);
       return leaf(ref);
     };
     const readNode = (value: unknown): PaneNode | null => {
@@ -263,7 +276,15 @@ export function sanitizeSplitPanesState(raw: unknown): SplitPanesState {
         const valid = typeof weight === "number" && Number.isFinite(weight) && weight > 0;
         return [{ weight: valid ? weight : 1 / children.length, node }];
       });
-      return kept.length === 0 ? null : { kind: "branch", axis, children: kept };
+      if (kept.length === 0) return null;
+      // Scaled to their largest, so no set of finite weights overflows or vanishes when summed.
+      const largest = Math.max(...kept.map((child) => child.weight));
+      const weigh = (weight: number) => Math.max(weight / largest, 1e-3);
+      return {
+        kind: "branch",
+        axis,
+        children: kept.map((child) => ({ ...child, weight: weigh(child.weight) })),
+      };
     };
     const { panes, ratios } = entry;
     const root = Array.isArray(panes)
@@ -276,7 +297,9 @@ export function sanitizeSplitPanesState(raw: unknown): SplitPanesState {
         })
       : readNode(entry.root);
     const canonical = root === null ? null : normalize(root);
-    return canonical?.kind === "branch" ? [{ id: entry.id, root: canonical }] : [];
+    if (canonical?.kind !== "branch") return [];
+    for (const key of own) taken.add(key);
+    return [{ id: entry.id, root: canonical }];
   };
   return { splits: raw.splits.flatMap(readSplit) };
 }
