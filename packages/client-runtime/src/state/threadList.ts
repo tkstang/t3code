@@ -28,7 +28,32 @@ import {
 export const THREAD_LIST_SETTLED_INITIAL_COUNT = 10;
 export const THREAD_LIST_SETTLED_PAGE_COUNT = 25;
 
-export type ThreadListSection = "pinned" | "active" | "working" | "snoozed" | "settled";
+export type ThreadListSection =
+  | "needsInput"
+  | "pinned"
+  | "active"
+  | "working"
+  | "snoozed"
+  | "settled";
+
+type AwaitingUserInput = Pick<
+  EnvironmentThreadShell,
+  | "hasPendingApprovals"
+  | "hasPendingUserInput"
+  | "pendingGuestMessageCount"
+  | "pendingSubagentRequest"
+>;
+
+/**
+ * The thread asks the user something: an approval, a question, a subagent's request or a guest's
+ * message. A ready plan does not count: the server keeps any unused proposal actionable, so
+ * abandoned plans would pile up here. Its row still says Plan Ready in its own place.
+ */
+export function isThreadAwaitingUser(thread: AwaitingUserInput): boolean {
+  if (thread.hasPendingApprovals || thread.hasPendingUserInput) return true;
+  if (thread.pendingSubagentRequest != null) return true;
+  return (thread.pendingGuestMessageCount ?? 0) > 0;
+}
 
 export interface EnvironmentLookup {
   readonly has: (environmentId: EnvironmentId) => boolean;
@@ -135,9 +160,11 @@ export function resolveThreadListSection(input: {
   readonly settled: boolean;
   readonly pinned: boolean;
   readonly working?: boolean | undefined;
+  readonly needsInput?: boolean | undefined;
 }): ThreadListSection {
   if (input.snoozed) return "snoozed";
   if (input.settled) return "settled";
+  if (input.needsInput) return "needsInput";
   if (input.pinned) return "pinned";
   if (input.working) return "working";
   return "active";
@@ -194,6 +221,12 @@ export interface PartitionThreadListInput<T extends PartitionableThread> {
    * place in Pinned or its group while it works, so it returns to that exact place.
    */
   readonly workingIncludesPinnedAndGrouped?: boolean | undefined;
+  /**
+   * Threads waiting on the user list in a Needs Input section above Pinned. Each keeps its place in
+   * Pinned, its group or Active while it waits, so it returns to that exact place.
+   */
+  readonly needsInputEnabled?: boolean | undefined;
+  readonly isAwaitingUser?: ((thread: T) => boolean) | undefined;
   /** Boring mode: sort active threads by user's latest message instead of order key. */
   readonly sortActiveBySend?: boolean | undefined;
   readonly isWorking?: ((thread: T) => boolean) | undefined;
@@ -209,6 +242,7 @@ export interface PartitionThreadListInput<T extends PartitionableThread> {
 
 export interface ThreadListPartition<T> {
   readonly visibleThreads: readonly T[];
+  readonly needsInputThreads: readonly T[];
   readonly pinnedThreads: readonly T[];
   readonly activeThreads: readonly T[];
   readonly workingThreads: readonly T[];
@@ -218,7 +252,8 @@ export interface ThreadListPartition<T> {
   readonly nextSnoozeWakeAt: string | null;
   /**
    * Pinned and Active in order, also listing the working threads that keep a place there. Equal to
-   * `pinnedThreads` and `activeThreads` unless `workingIncludesPinnedAndGrouped` is set.
+   * `pinnedThreads` and `activeThreads` unless `workingIncludesPinnedAndGrouped` or
+   * `needsInputEnabled` is set.
    */
   readonly pinnedPlaces: readonly T[];
   readonly activePlaces: readonly T[];
@@ -235,7 +270,10 @@ export function partitionThreadList<T extends PartitionableThread>(
   const workingShelfEnabled = input.workingShelfEnabled === true;
   const workingTakesAll = workingShelfEnabled && input.workingIncludesPinnedAndGrouped === true;
   const checkWorking = input.isWorking ?? isThreadWorking;
+  const needsInputEnabled = input.needsInputEnabled === true;
+  const checkAwaiting = input.isAwaitingUser ?? isThreadAwaitingUser;
   const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
+  const needsInput: T[] = [];
   const pinned: T[] = [];
   const active: T[] = [];
   const working: T[] = [];
@@ -249,6 +287,7 @@ export function partitionThreadList<T extends PartitionableThread>(
       pushToSection(
         overridden.section,
         overridden.thread,
+        needsInput,
         pinned,
         active,
         working,
@@ -265,43 +304,46 @@ export function partitionThreadList<T extends PartitionableThread>(
       thread.settledOverride === "settled" &&
       queuedThreadKeys?.has(key) !== true;
     const isPinned = thread.pinnedAt != null;
-    const isWorking = workingTakesAll
-      ? !isSnoozed && !isSettled && checkWorking(thread)
-      : // A group stays in place while its members work, so its threads never wait in Working.
-        !isSnoozed &&
-        !isSettled &&
-        !isPinned &&
-        workingShelfEnabled &&
-        !thread.group &&
-        checkWorking(thread);
+    const isAwaiting = needsInputEnabled && !isSnoozed && !isSettled && checkAwaiting(thread);
+    const isWorking = isAwaiting
+      ? false
+      : workingTakesAll
+        ? !isSnoozed && !isSettled && checkWorking(thread)
+        : // A group stays in place while its members work, so its threads never wait in Working.
+          !isSnoozed &&
+          !isSettled &&
+          !isPinned &&
+          workingShelfEnabled &&
+          !thread.group &&
+          checkWorking(thread);
     const section = resolveThreadListSection({
       snoozed: isSnoozed,
       settled: isSettled,
       pinned: isPinned && !isWorking,
       working: isWorking,
+      needsInput: isAwaiting,
     });
-    pushToSection(section, thread, pinned, active, working, snoozed, settled);
+    pushToSection(section, thread, needsInput, pinned, active, working, snoozed, settled);
   }
 
-  // A working thread keeps its place: it holds its pinned group in Pinned, and it is sorted with
-  // the section it left, then left out, so its group and the rows around it do not move.
-  const pinnedWorking = workingTakesAll ? working.filter((thread) => thread.pinnedAt != null) : [];
-  placePinnedGroups(pinned, active, pinnedWorking);
+  // A working or waiting thread keeps its place: it holds its pinned group in Pinned, and it is
+  // sorted with the section it left, then left out, so its group and the rows around it do not move.
+  const workingAway = workingTakesAll ? working : [];
+  const away = [...workingAway, ...needsInput];
+  const pinnedElsewhere = away.filter((thread) => thread.pinnedAt != null);
+  placePinnedGroups(pinned, active, pinnedElsewhere);
   const pinnedGroups = new Set(
-    [...pinned, ...pinnedWorking].flatMap((thread) => (thread.group ? [thread.group.id] : [])),
+    [...pinned, ...pinnedElsewhere].flatMap((thread) => (thread.group ? [thread.group.id] : [])),
   );
-  // An unpinned working member of a pinned group holds a place in that group too.
-  const pinnedAway = workingTakesAll
-    ? working.filter(
-        (thread) =>
-          thread.pinnedAt != null || (thread.group != null && pinnedGroups.has(thread.group.id)),
-      )
-    : [];
-  const activeWorking = workingTakesAll
-    ? working.filter(
-        (thread) => thread.group && thread.pinnedAt == null && !pinnedGroups.has(thread.group.id),
-      )
-    : [];
+  const holdsPinnedPlace = (thread: T) =>
+    thread.pinnedAt != null || (thread.group != null && pinnedGroups.has(thread.group.id));
+  // An unpinned member of a pinned group holds a place in that group too.
+  const pinnedAway = away.filter(holdsPinnedPlace);
+  // Ungrouped working threads return to the top of Active instead, as the Working shelf does.
+  const activeWorking = [
+    ...workingAway.filter((thread) => thread.group && !holdsPinnedPlace(thread)),
+    ...needsInput.filter((thread) => !holdsPinnedPlace(thread)),
+  ];
   const pinnedPlaces = adjacentGroupMembers(
     sortPinnedThreadsByOrderKey([...pinned, ...pinnedAway]),
   );
@@ -314,7 +356,7 @@ export function partitionThreadList<T extends PartitionableThread>(
             input.inboxReturnAt,
             visibleThreads,
           )
-        : sortActiveThreadsByOrderKey(active, undefined, visibleThreads),
+        : sortActiveThreadsByOrderKey([...active, ...activeWorking], undefined, visibleThreads),
   );
   const awayAtWork = new Set<T>([...pinnedAway, ...activeWorking]);
   const withoutAway = (threads: readonly T[]) =>
@@ -322,6 +364,7 @@ export function partitionThreadList<T extends PartitionableThread>(
   const pinnedThreads = withoutAway(pinnedPlaces);
   const activeThreads = withoutAway(activePlaces);
   const workingThreads = adjacentGroupMembers(sortWorkingThreadsBySend(working));
+  const needsInputThreads = adjacentGroupMembers(sortWorkingThreadsBySend(needsInput));
   const snoozedThreads = adjacentGroupMembers(sortSnoozedThreads(snoozed));
   // Settled stays in settled order: the shelf pages by thread, then gathers each page's groups.
   const settledThreads = (input.sortSettled ?? sortSettledThreads)(settled);
@@ -330,12 +373,14 @@ export function partitionThreadList<T extends PartitionableThread>(
 
   return {
     visibleThreads,
+    needsInputThreads,
     pinnedThreads,
     activeThreads,
     workingThreads,
     snoozedThreads,
     settledThreads,
     searchableThreads: [
+      ...needsInputThreads,
       ...pinnedThreads,
       ...activeThreads,
       ...workingThreads,
@@ -351,6 +396,7 @@ export function partitionThreadList<T extends PartitionableThread>(
 function pushToSection<T>(
   section: ThreadListSection,
   thread: T,
+  needsInput: T[],
   pinned: T[],
   active: T[],
   working: T[],
@@ -358,6 +404,9 @@ function pushToSection<T>(
   settled: T[],
 ): void {
   switch (section) {
+    case "needsInput":
+      needsInput.push(thread);
+      break;
     case "pinned":
       pinned.push(thread);
       break;
