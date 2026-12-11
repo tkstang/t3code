@@ -89,10 +89,11 @@ describe("partitionThreadList with pinned and grouped threads in Working", () =>
     const newer = thread("newer", { createdAt: "2026-06-01T09:30:00.000Z" });
     const older = thread("older", { createdAt: "2026-06-01T07:00:00.000Z" });
     const list = [older, helper, newer, lead, ...threads];
-    expect(partition(list, []).active).toEqual(["newer", "lead", "helper", "older"]);
+    // Active lists its groups first.
+    expect(partition(list, []).active).toEqual(["lead", "helper", "newer", "older"]);
     expect(partition(list, ["lead", "first"])).toEqual({
       pinned: ["origin", "child", "joined", "between"],
-      active: ["newer", "helper", "older"],
+      active: ["helper", "newer", "older"],
       working: ["lead", "first"],
     });
   });
