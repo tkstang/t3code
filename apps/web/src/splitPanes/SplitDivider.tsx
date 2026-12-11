@@ -9,6 +9,7 @@ import {
   type PaneNode,
   type PxSize,
   resizeBranch,
+  withBranchWeights,
 } from "./splitTree";
 
 const KEY_STEP = 0.02;
@@ -16,27 +17,38 @@ const KEY_STEP = 0.02;
 /**
  * The boundary between two neighbours of one row or column. A drag previews through `onPreview`
  * and commits once, on release. Arrow keys step it, and a double click evens out its row or column.
+ * It moves the panes as drawn, and saves only its own branch: the drawn weights of another may be
+ * raised to fit this window.
  */
 export function SplitDivider(props: {
   readonly divider: PaneDivider;
-  /** The tree as drawn, and the size it is drawn at. */
+  /** The tree as drawn, the size it is drawn at, and the saved tree it comes from. */
   readonly root: PaneNode;
   readonly size: PxSize;
-  readonly onPreview: (root: PaneNode | null) => void;
-  readonly onCommit: (root: PaneNode) => void;
+  readonly saved: PaneNode;
+  readonly onPreview: (next: PaneNode | null) => void;
+  readonly onCommit: (from: PaneNode, next: PaneNode) => void;
 }) {
-  const { divider, root, size, onPreview, onCommit } = props;
+  const { divider, root, size, saved, onPreview, onCommit } = props;
   const { branchRect, position } = divider;
   const row = divider.axis === "row";
   const extent = row ? branchRect.w * size.width : branchRect.h * size.height;
-  const drag = useRef<{ from: PaneNode; start: number; at: number; latest: PaneNode } | null>(null);
+  const drag = useRef<{
+    readonly drawn: PaneNode;
+    readonly saved: PaneNode;
+    readonly start: number;
+    readonly at: number;
+    latest: PaneNode;
+  } | null>(null);
+  const commit = (from: PaneNode, drawn: PaneNode) =>
+    onCommit(from, withBranchWeights(from, drawn, divider.path));
   const pointer = (event: ReactPointerEvent) => (row ? event.clientX : event.clientY);
 
-  const end = (commit: boolean) => {
+  const end = (keep: boolean) => {
     const active = drag.current;
     if (active === null) return;
     drag.current = null;
-    if (commit && active.latest !== active.from) onCommit(active.latest);
+    if (keep && active.latest !== active.drawn) commit(active.saved, active.latest);
     onPreview(null);
   };
   return (
@@ -69,14 +81,14 @@ export function SplitDivider(props: {
         if (event.button !== 0) return;
         event.preventDefault();
         event.currentTarget.setPointerCapture(event.pointerId);
-        drag.current = { from: root, start: pointer(event), at: position, latest: root };
+        drag.current = { drawn: root, saved, start: pointer(event), at: position, latest: root };
       }}
       onPointerMove={(event) => {
         const active = drag.current;
         if (active === null) return;
         const moved = active.at + (pointer(event) - active.start) / extent;
-        active.latest = resizeBranch(active.from, divider, moved, extent);
-        onPreview(active.latest);
+        active.latest = resizeBranch(active.drawn, divider, moved, extent);
+        onPreview(withBranchWeights(active.saved, active.latest, divider.path));
       }}
       onPointerUp={() => end(true)}
       onPointerCancel={() => end(false)}
@@ -84,8 +96,8 @@ export function SplitDivider(props: {
       onDoubleClick={() => {
         const even = fitTree(equalizeBranch(root, divider.path), size);
         // No room to move means the grid is drawn at its minimums: keep what was saved.
-        if (resizeBranch(root, divider, position + 1, extent) !== root) onCommit(even);
-        else if (resizeBranch(root, divider, position - 1, extent) !== root) onCommit(even);
+        if (resizeBranch(root, divider, position + 1, extent) !== root) commit(saved, even);
+        else if (resizeBranch(root, divider, position - 1, extent) !== root) commit(saved, even);
       }}
       onKeyDown={(event) => {
         if (event.key === "Escape" && drag.current !== null) {
@@ -99,7 +111,7 @@ export function SplitDivider(props: {
         if (step === 0) return;
         event.preventDefault();
         const next = resizeBranch(root, divider, position + step, extent);
-        if (next !== root) onCommit(next);
+        if (next !== root) commit(saved, next);
       }}
     >
       <div
