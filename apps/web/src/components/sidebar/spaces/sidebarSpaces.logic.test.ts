@@ -4,8 +4,10 @@ import {
   ALL_SPACE_ID,
   INITIAL_SWIPE_TRACKER,
   makeSpaceId,
+  planSpaceSync,
   resolveActiveSpaceId,
   resolveSpaceScopeKeys,
+  spaceSelectionKeys,
   sanitizeSidebarSpacesState,
   stepSpace,
   trackSwipe,
@@ -26,28 +28,67 @@ describe("resolveSpaceScopeKeys", () => {
     ]);
   });
 
-  it("a rest Space with nothing left never reads as All", () => {
-    expect(resolveSpaceScopeKeys(personal, spaces, ["github.com/acme/app"])).toEqual([
-      "space-empty:personal",
-    ]);
-  });
-
   it("a listed Space keeps keys whose project has not loaded yet", () => {
     expect(resolveSpaceScopeKeys(work, spaces, [])).toEqual(["github.com/acme/app"]);
   });
 });
 
+describe("spaceSelectionKeys", () => {
+  it("a rest Space with every project claimed is an empty Space, not All", () => {
+    expect(spaceSelectionKeys(personal, spaces, ["github.com/acme/app"])).toEqual([
+      "space-empty:personal",
+    ]);
+    // And it stays the selected Space.
+    const selection = { spaceId: "personal", appliedKeys: ["space-empty:personal"] };
+    expect(resolveActiveSpaceId({ spaces, selection }, ["space-empty:personal"])).toBe("personal");
+  });
+});
+
 describe("resolveActiveSpaceId", () => {
-  it("derives the Space from the current project scope", () => {
-    expect(resolveActiveSpaceId(spaces, [], pickable)).toBe(ALL_SPACE_ID);
-    expect(resolveActiveSpaceId(spaces, ["github.com/acme/app"], pickable)).toBe("work");
-    expect(
-      resolveActiveSpaceId(spaces, ["env-1:/tmp/scratch", "github.com/me/site"], pickable),
-    ).toBe("personal");
+  it("an empty filter is All; a listed Space's exact keys mark it", () => {
+    expect(resolveActiveSpaceId({ spaces, selection: null }, [])).toBe(ALL_SPACE_ID);
+    expect(resolveActiveSpaceId({ spaces, selection: null }, ["github.com/acme/app"])).toBe("work");
   });
 
   it("a hand-picked filter that matches no Space is custom", () => {
-    expect(resolveActiveSpaceId(spaces, ["github.com/me/site"], pickable)).toBeNull();
+    expect(resolveActiveSpaceId({ spaces, selection: null }, ["github.com/me/site"])).toBeNull();
+  });
+
+  it("the selection holds only while the filter has the keys written for it", () => {
+    const selection = { spaceId: "personal", appliedKeys: ["github.com/me/site"] };
+    expect(resolveActiveSpaceId({ spaces, selection }, ["github.com/me/site"])).toBe("personal");
+    // Changed by hand: Custom, even though a Space was picked before.
+    expect(resolveActiveSpaceId({ spaces, selection }, ["env-1:/tmp/scratch"])).toBeNull();
+  });
+
+  it("a Space on an unavailable host does not take the label from the selected Space", () => {
+    // Both Spaces' projects are on a host that is away: neither resolves to a pickable key.
+    const mini: SidebarSpace = { id: "mini", name: "Mini", projectKeys: ["env-mini:/a"] };
+    const studio: SidebarSpace = { id: "studio", name: "Studio", projectKeys: ["env-studio:/b"] };
+    const selection = { spaceId: "studio", appliedKeys: ["env-studio:/b"] };
+    expect(resolveActiveSpaceId({ spaces: [mini, studio], selection }, ["env-studio:/b"])).toBe(
+      "studio",
+    );
+  });
+});
+
+describe("planSpaceSync", () => {
+  it("a held rest Space picks up a newly connected or created project", () => {
+    const selection = {
+      spaceId: "personal",
+      appliedKeys: ["github.com/me/site", "env-1:/tmp/scratch"],
+    };
+    const state = { spaces, selection };
+    expect(planSpaceSync(state, selection.appliedKeys, pickable)).toBeNull();
+    expect(planSpaceSync(state, selection.appliedKeys, [...pickable, "github.com/me/new"])).toEqual(
+      ["github.com/me/site", "env-1:/tmp/scratch", "github.com/me/new"],
+    );
+  });
+
+  it("does nothing once the filter was changed by hand, or before projects load", () => {
+    const selection = { spaceId: "personal", appliedKeys: ["github.com/me/site"] };
+    expect(planSpaceSync({ spaces, selection }, ["github.com/acme/app"], pickable)).toBeNull();
+    expect(planSpaceSync({ spaces, selection }, ["github.com/me/site"], [])).toBeNull();
   });
 });
 
@@ -78,6 +119,7 @@ describe("sanitizeSidebarSpacesState", () => {
       swipeEnabled: false,
     });
     expect(state.spaces).toEqual([{ id: "work", name: "Work", projectKeys: ["a"] }]);
+    expect(state.selection).toBeNull();
     expect(state.automationFilter).toBe("show");
     expect(state.swipeEnabled).toBe(false);
   });
@@ -121,6 +163,25 @@ describe("trackSwipe", () => {
       [-150, 0, 1500],
     ]);
     expect(moves).toEqual([1, -1]);
+  });
+
+  it("a gesture that starts vertical never becomes a swipe, even if it turns sideways", () => {
+    const { moves } = feed([
+      [0, 40, 1000],
+      [100, 10, 1016],
+      [100, 10, 1032],
+      [100, 10, 1048],
+    ]);
+    expect(moves).toEqual([]);
+  });
+
+  it("a horizontal gesture keeps counting through a mostly vertical sample", () => {
+    const { moves } = feed([
+      [80, 0, 1000],
+      [10, 30, 1016],
+      [70, 0, 1032],
+    ]);
+    expect(moves).toEqual([1]);
   });
 
   it("vertical list scrolling never moves, even with some sideways drift", () => {

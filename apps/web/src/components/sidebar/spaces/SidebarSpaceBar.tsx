@@ -1,9 +1,10 @@
 /* oxlint-disable t3code/no-untranslated-copy -- personal English-only customization; translating would add keys to all 11 locale catalogs, a rebase conflict on every nightly */
 import { BotIcon, EllipsisIcon } from "lucide-react";
-import { useState, type RefObject } from "react";
+import { useEffect, useState, type RefObject } from "react";
 
 import type { SidebarProjectSnapshot } from "~/sidebarProjectGrouping";
 import { cn } from "~/lib/utils";
+import { useUiStateStore } from "~/uiStateStore";
 import {
   Menu,
   MenuCheckboxItem,
@@ -19,8 +20,11 @@ import {
 } from "../../ui/menu";
 import {
   ALL_SPACE_ID,
+  isEmptySpaceScope,
+  planSpaceSync,
   resolveActiveSpaceId,
-  resolveSpaceScopeKeys,
+  resolveHeldSelection,
+  spaceSelectionKeys,
   stepSpace,
   type AutomationFilterMode,
 } from "./sidebarSpaces.logic";
@@ -30,7 +34,8 @@ import { useSpaceSwitchGestures } from "./useSpaceSwitchGestures";
 /**
  * Personal customization: a row of Spaces over the project filter, plus the automation
  * thread filter. Selecting a Space writes the project scope through `onSetProjectScopeKeys`,
- * the same path the project filter menu uses.
+ * the same path the project filter menu uses, and records the selection, which holds until
+ * the filter changes by other means.
  */
 export function SidebarSpaceBar(props: {
   readonly scopeGroups: ReadonlyArray<SidebarProjectSnapshot>;
@@ -42,15 +47,40 @@ export function SidebarSpaceBar(props: {
   const store = useSidebarSpacesStore();
   const [naming, setNaming] = useState<{ rest: boolean } | null>(null);
   const [draftName, setDraftName] = useState("");
+  const persistedScopeKeys = useUiStateStore((ui) => ui.sidebarProjectScopeKeys);
+  const setPersistedScopeKeys = useUiStateStore((ui) => ui.setSidebarProjectScopeKeys);
   const pickableKeys = props.scopeGroups.map((group) => group.projectKey);
-  const activeId = resolveActiveSpaceId(store.spaces, props.projectScopeKeys, pickableKeys);
+  const activeId = resolveActiveSpaceId(store, persistedScopeKeys);
   const activeSpace = store.spaces.find((space) => space.id === activeId) ?? null;
+  const held = resolveHeldSelection(store, persistedScopeKeys);
+  const activeSpaceIsEmpty = held !== null && isEmptySpaceScope(held.appliedKeys);
 
-  const selectSpace = (id: string) => {
-    if (id === ALL_SPACE_ID) return props.onSetProjectScopeKeys([]);
-    const space = store.spaces.find((candidate) => candidate.id === id);
-    if (space)
-      props.onSetProjectScopeKeys(resolveSpaceScopeKeys(space, store.spaces, pickableKeys));
+  // A held Space follows its projects as hosts connect and projects are added or claimed.
+  const syncKeys = planSpaceSync(store, persistedScopeKeys, pickableKeys);
+  const syncKey = syncKeys === null ? null : JSON.stringify(syncKeys);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- rewrites the persisted project scope when the selected Space's live membership changes
+  useEffect(() => {
+    if (syncKey === null) return;
+    const state = useSidebarSpacesStore.getState();
+    if (state.selection === null) return;
+    const keys = JSON.parse(syncKey) as string[];
+    state.setSelection({ spaceId: state.selection.spaceId, appliedKeys: keys });
+    setPersistedScopeKeys(keys);
+  }, [syncKey, setPersistedScopeKeys]);
+
+  const selectSpace = (id: string): boolean => {
+    if (id === ALL_SPACE_ID) {
+      store.setSelection(null);
+      props.onSetProjectScopeKeys([]);
+      return true;
+    }
+    const state = useSidebarSpacesStore.getState();
+    const space = state.spaces.find((candidate) => candidate.id === id);
+    if (!space) return false;
+    const keys = spaceSelectionKeys(space, state.spaces, pickableKeys);
+    state.setSelection({ spaceId: space.id, appliedKeys: keys });
+    props.onSetProjectScopeKeys(keys);
+    return true;
   };
 
   useSpaceSwitchGestures({
@@ -58,11 +88,11 @@ export function SidebarSpaceBar(props: {
     swipeEnabled: store.swipeEnabled && store.spaces.length > 0,
     onStep: (direction) => {
       const next = stepSpace(store.spaces, activeId, direction);
-      if (next !== null) selectSpace(next);
+      return next !== null && selectSpace(next);
     },
     onPick: (index) => {
       const id = index === 0 ? ALL_SPACE_ID : store.spaces[index - 1]?.id;
-      if (id !== undefined) selectSpace(id);
+      return id !== undefined && selectSpace(id);
     },
   });
 
@@ -71,14 +101,7 @@ export function SidebarSpaceBar(props: {
     const id = store.addSpace(draftName, props.projectScopeKeys, naming.rest);
     setNaming(null);
     setDraftName("");
-    if (id !== null && naming.rest) {
-      const space = useSidebarSpacesStore.getState().spaces.find((s) => s.id === id);
-      if (space) {
-        props.onSetProjectScopeKeys(
-          resolveSpaceScopeKeys(space, useSidebarSpacesStore.getState().spaces, pickableKeys),
-        );
-      }
-    }
+    if (id !== null) selectSpace(id);
   };
 
   const pill = (id: string, label: string) => (
@@ -105,6 +128,9 @@ export function SidebarSpaceBar(props: {
         {store.spaces.map((space) => pill(space.id, space.name))}
         {activeId === null ? (
           <span className="shrink-0 px-1 text-2xs text-sidebar-muted-foreground">{`Custom`}</span>
+        ) : null}
+        {activeSpaceIsEmpty ? (
+          <span className="shrink-0 px-1 text-2xs text-sidebar-muted-foreground">{`No projects`}</span>
         ) : null}
         {naming !== null ? (
           <input
@@ -161,6 +187,23 @@ export function SidebarSpaceBar(props: {
           <EllipsisIcon className="size-3" />
         </MenuTrigger>
         <MenuPopup align="end">
+          {store.spaces.length > 0 ? (
+            <>
+              <MenuGroup>
+                <MenuGroupLabel>{`Switch Space`}</MenuGroupLabel>
+                {/* Pills that overflow the bar stay reachable here. */}
+                <MenuRadioGroup value={activeId ?? ""} onValueChange={(id) => selectSpace(id)}>
+                  <MenuRadioItem value={ALL_SPACE_ID}>{`All`}</MenuRadioItem>
+                  {store.spaces.map((space) => (
+                    <MenuRadioItem key={space.id} value={space.id}>
+                      {space.name}
+                    </MenuRadioItem>
+                  ))}
+                </MenuRadioGroup>
+              </MenuGroup>
+              <MenuSeparator />
+            </>
+          ) : null}
           <MenuGroup>
             <MenuGroupLabel>{`Spaces`}</MenuGroupLabel>
             <MenuItem
