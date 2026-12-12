@@ -35,6 +35,17 @@ a = s.index("<<<<<<< HEAD\n    activeBaseKeysById,")
 b = s.index(END, a) + len(END)
 assert "hiddenInboxCount" in s[a:b], "hunk 2 changed shape"
 s = s[:a] + "    activeBaseKeysById,\n    pinnedPlaces,\n    activePlaces,\n    hiddenInboxCount: hiddenAutomationCount,\n" + s[b:]
+# The empty-list guard also keeps the shelf reachable for groups with only older members.
+if "<<<<<<< HEAD\n      needsInputThreads.length +" in s:
+    a = s.index("<<<<<<< HEAD\n      needsInputThreads.length +")
+    b = s.index(END, a) + len(END)
+    assert re.fullmatch(
+        r"<<<<<<< HEAD\n      needsInputThreads.length \+\n        pinnedThreads.length \+\n"
+        r"(?:\|{7} [^\n]+\n      pinnedThreads.length \+\n)?"
+        r"=======\n      !checkOlder &&\n      pinnedThreads.length \+\n" + re.escape(END),
+        s[a:b],
+    ), "empty-list guard changed shape"
+    s = s[:a] + "      !checkOlder &&\n      needsInputThreads.length +\n        pinnedThreads.length +\n" + s[b:]
 assert "<<<<<<<" not in s and ">>>>>>>" not in s, "unexpected extra conflict hunks"
 open(p, "w").write(s)
 print("resolved", p)
