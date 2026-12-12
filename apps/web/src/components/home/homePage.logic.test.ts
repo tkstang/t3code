@@ -519,6 +519,30 @@ it("keeps the latest completed scheduled briefing through later chat, a failed r
   expect(latestBriefing(projection, tasks)).toEqual({
     answer: { at: NOW, lines: ["Next Report 2"] },
     working: true,
+    held: false,
     failed: true,
+  });
+
+  const resumed = projection.runs[3]!;
+  const continued = projection.runs[2]!;
+  const pending = projection.runs[5]!;
+  expect(
+    latestBriefing(
+      {
+        ...projection,
+        runs: [
+          projection.runs[0]!,
+          { ...continued, restartContinuationOfRunId: projection.runs[0]!.id },
+          { ...resumed, usageLimitContinuationOfRunId: continued.id },
+          { ...pending, queueHeld: true, status: "queued" },
+        ],
+      },
+      tasks,
+    ),
+  ).toEqual({
+    answer: { at: NOW, lines: ["Next Report 4"] },
+    working: false,
+    held: true,
+    failed: false,
   });
 });
