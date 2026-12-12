@@ -28,7 +28,7 @@ export function SpacesSettingsPanel() {
   );
 }
 
-export function SpacesEditor({
+function SpacesEditor({
   projects,
   groups,
 }: {
