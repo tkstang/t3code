@@ -78,6 +78,11 @@ export interface SidebarProjectScopeMenuProps {
   readonly keybindings: ResolvedKeybindingsConfig;
   readonly onSetProjectScopeKeys: (keys: readonly string[]) => void;
   readonly onToggleProjectScopeKey: (key: string) => void;
+  readonly onProjectMenu: (
+    group: SidebarProjectSnapshot,
+    position: { x: number; y: number },
+    source: "mouse" | "keyboard",
+  ) => void;
   readonly onOpenProjectSettings: (projectGroup: SidebarProjectSnapshot) => void;
   readonly onOpenAddProject: () => void;
 }
@@ -99,6 +104,7 @@ export function SidebarProjectScopeMenu({
   keybindings,
   onSetProjectScopeKeys,
   onToggleProjectScopeKey,
+  onProjectMenu,
   onOpenProjectSettings,
   onOpenAddProject,
 }: SidebarProjectScopeMenuProps) {
@@ -199,7 +205,11 @@ export function SidebarProjectScopeMenu({
     suppressNextScopeChangeRef.current = true;
     combobox.clearHighlight();
     dispatchMenu({ type: "project-settings-opened" });
-    onOpenProjectSettings(projectGroup);
+    if (event.type === "click") return onOpenProjectSettings(projectGroup);
+    const rect = event.currentTarget.getBoundingClientRect();
+    if ("clientX" in event)
+      onProjectMenu(projectGroup, { x: event.clientX, y: event.clientY }, "mouse");
+    else onProjectMenu(projectGroup, { x: rect.left, y: rect.bottom }, "keyboard");
   };
 
   const commitKeySelection = (key: string) => {

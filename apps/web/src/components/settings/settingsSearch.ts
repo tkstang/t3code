@@ -22,6 +22,7 @@ export type SettingsPath =
   | "/settings/general"
   | "/settings/diagnostics"
   | "/settings/voice"
+  | "/settings/spaces"
   | "/settings/appearance"
   | "/settings/chat"
   | "/settings/diffs"
@@ -105,6 +106,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/diagnostics": msg("Diagnostics"),
   "/settings/projects": msg("Projects"),
   "/settings/general": msg("General"),
+  "/settings/spaces": msg("Spaces"),
   "/settings/appearance": msg("Appearance"),
   "/settings/chat": msg("Chat"),
   "/settings/diffs": msg("Diffs & pull requests"),
@@ -149,6 +151,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
     paths: [
       "/settings/general",
       "/settings/appearance",
+      "/settings/spaces",
       "/settings/chat",
       "/settings/diffs",
       "/settings/keybindings",
@@ -370,6 +373,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [
       msg("new thread default runtime mode supervised approvals auto accept edits full access"),
     ],
+  },
+  {
+    id: "spaces",
+    title: msg("Spaces"),
+    to: "/settings/spaces",
+    searchTerms: [msg("sidebar order projects thread groups")],
   },
   {
     id: "color-scheme",
@@ -1749,6 +1758,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/general": null,
   "/settings/voice": null,
   "/settings/appearance": null,
+  "/settings/spaces": null,
   "/settings/chat": null,
   "/settings/diffs": null,
   "/settings/snap-shot": null,
