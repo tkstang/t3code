@@ -41,6 +41,7 @@ export interface ThreadContextDragGhost {
   readonly title: string;
   readonly count: number;
   readonly refs: ReadonlyArray<ScopedThreadRef>;
+  readonly folderMove?: boolean;
 }
 
 let ghost: ThreadContextDragGhost | null = null;
@@ -70,7 +71,7 @@ export function useThreadContextDragActive(): boolean {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    () => ghost !== null,
+    () => ghost !== null && !ghost.folderMove,
     () => false,
   );
 }
@@ -90,7 +91,7 @@ function findDropTarget(point: { x: number; y: number }): HTMLElement | null {
 
 export function moveThreadContextDrag(
   point: { x: number; y: number },
-  label: { title: string; count: number; refs: ReadonlyArray<ScopedThreadRef> },
+  label: Omit<ThreadContextDragGhost, "x" | "y">,
 ) {
   const target = findDropTarget(point);
   if (target !== overTarget) {
