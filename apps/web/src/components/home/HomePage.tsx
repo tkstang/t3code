@@ -40,6 +40,7 @@ import {
   type WaitingItem,
   type WaitingReason,
 } from "./homePage.logic";
+import { HomeBriefing } from "./HomeBriefing";
 import { HOME_SHORTCUT_LABEL, readOpenHomeOnStart, writeOpenHomeOnStart } from "./homePreferences";
 
 const scheduledTasksByEnvironmentAtom = environmentAtomList(
@@ -256,6 +257,12 @@ export function HomePage() {
       </WorkspacePageHeader>
       <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
         <div className="mx-auto grid max-w-6xl gap-4 p-4 lg:grid-cols-2">
+          <HomeBriefing
+            feeds={tasksByEnvironment}
+            loading={taskCoverage.kind === "loading"}
+            environmentLabel={environmentLabel}
+            openThread={openThread}
+          />
           <HomePanel
             title={gt`Waiting for you`}
             count={waiting.length}
