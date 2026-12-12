@@ -3,6 +3,7 @@
 // No server change: every field read here is in the 6042 shell and scheduled-task contracts.
 import type {
   EnvironmentId,
+  OrchestrationV2ThreadProjection,
   ProjectId,
   ScheduledTask,
   ThreadId,
@@ -478,4 +479,50 @@ export function formatAgo(iso: string | null | undefined, nowMs: number): string
   const hours = Math.floor(minutes / 60);
   if (hours < 48) return `${hours}h`;
   return `${Math.floor(hours / 24)}d`;
+}
+
+// A scheduled task's "succeeded" means dispatch. Only a completed answer from that task's
+// own run may replace the last report. Ignore commentary and unrelated turns in the thread.
+export function latestBriefing(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
+  tasks: ReadonlyArray<Pick<ScheduledTask, "id">>,
+) {
+  const ids = new Set(tasks.map((task) => task.id));
+  const prompts = new Set(
+    projection.messages
+      .filter((m) => m.role === "user" && m.scheduledTaskId && ids.has(m.scheduledTaskId))
+      .map((m) => m.id),
+  );
+  const runs = projection.runs
+    .filter((run) => prompts.has(run.userMessageId))
+    .sort((a, b) => b.ordinal - a.ordinal);
+  const working = runs.some((run) => run.completedAt === null);
+  const last = runs.find((run) => run.completedAt !== null);
+  for (const run of runs) {
+    if (run.status !== "completed" || !run.completedAt) continue;
+    const message = projection.messages.findLast(
+      (m) => m.role === "assistant" && m.runId === run.id && !m.streaming,
+    );
+    const body = message?.text
+      .trim()
+      .match(/^HOME BRIEFING[ \t]*\r?\n([\s\S]+)/)?.[1]
+      ?.trim();
+    if (!body) continue;
+    return {
+      working,
+      failed: run !== last,
+      answer: {
+        at: DateTime.formatIso(run.completedAt),
+        lines: [
+          ...new Set(
+            body
+              .split(/\r?\n/)
+              .map((line) => line.trim())
+              .filter(Boolean),
+          ),
+        ],
+      },
+    };
+  }
+  return { working, failed: !!last, answer: null };
 }
