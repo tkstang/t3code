@@ -486,6 +486,8 @@ function useSidebarThreads(input: {
   readonly threads: readonly EnvironmentThreadShell[];
   // custom: rows the Spaces automation filter leaves out of the sections (tkstang/spaces-poc)
   readonly inboxHiding: SidebarInboxHiding | null;
+  readonly filtersGroups: boolean;
+  readonly acrossProjects: boolean;
   readonly delegatedUnderParent: ReadonlySet<string>;
   readonly routeRowThreadKey: string | null;
   readonly departingThreadKey: string | null;
@@ -572,10 +574,11 @@ function useSidebarThreads(input: {
   const olderSettledShelf = useOlderSettledShelf({
     scopes: resolveOlderSettledScopes({
       environmentIds: [...serverConfigs.keys()],
-      scopedProjectKeys,
+      // A group may have older members in projects absent from this snapshot.
+      scopedProjectKeys: input.acrossProjects ? null : scopedProjectKeys,
     }),
     expanded: settledShelfExpanded,
-    visibleCount: settledVisibleCount,
+    visibleCount: input.filtersGroups ? 0 : settledVisibleCount,
   });
   const shelves = deriveThreadListShelves({
     workingThreads,
@@ -588,7 +591,9 @@ function useSidebarThreads(input: {
     parkedRouteThreadKey: shelfRouteThreadKey,
     settledLimit: settledVisibleCount,
     isListedSettled: olderSettledShelf.isListed,
-    unloadedSettledCount: olderSettledShelf.unloadedCount(partition.visibleThreads),
+    unloadedSettledCount: input.filtersGroups
+      ? 0
+      : olderSettledShelf.unloadedCount(partition.visibleThreads),
   });
   useOlderSettledShelfGrowth(olderSettledShelf, shelves.listedSettledThreads);
   const {
@@ -1288,7 +1293,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         )
       : undefined;
   const threadSearch = useThreadSearch(connectedEnvironmentIds, threadSearchQuery, {
-    ...(scopedProjectRefs.length === 0
+    ...(spaceReveal.acrossProjects || scopedProjectRefs.length === 0
       ? {}
       : { projectIdsByEnvironment: groupProjectIdsByEnvironment(scopedProjectRefs) }),
     ...(searchEnvironmentLabels === undefined
@@ -1430,6 +1435,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     optimisticDrop,
     threads: listedThreads,
     inboxHiding,
+    filtersGroups: spaceReveal.filtersGroups,
+    acrossProjects: spaceReveal.acrossProjects,
     delegatedUnderParent,
     routeRowThreadKey,
     departingThreadKey,
@@ -2304,6 +2311,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         event.activatorEvent instanceof PointerEvent ? event.activatorEvent.clientY : null,
     });
   };
+  const checkOlder = spaceReveal.filtersGroups && olderSettledShelf.hasOlder;
+  const pageOlder = checkOlder && renderedSettledThreads.length < settledVisibleCount;
   const hasProjectFolders = projectFolders !== null && projectFolders.length > 0;
   // Subscribe to draft content only when an otherwise empty sidebar could toggle its empty state.
   const canShowEmptyState =
@@ -2360,6 +2369,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     // Boring mode keeps a pinned open project or one the user filtered to, so it can start a thread.
     if (
       !hasProjectFolders &&
+      !checkOlder &&
       pinnedThreads.length +
         activeThreads.length +
         workingThreads.length +
@@ -4150,7 +4160,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               className={cn(
                                 workingThreads.length + snoozedThreads.length === 0 && "mt-auto",
                               )}
-                              label={gt({ context: "sidebar section" })`Settled`}
+                              label={
+                                checkOlder
+                                  ? gt`Settled (loaded)`
+                                  : gt({ context: "sidebar section" })`Settled`
+                              }
                               count={settledCount}
                               dragging={from !== null}
                               isDropTarget={dragTargetSection === "settled"}
@@ -4183,7 +4197,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     }
                     return items;
                   })()}
-                  {settledShelfExpanded && hiddenSettledCount > 0 ? (
+                  {settledShelfExpanded && (hiddenSettledCount > 0 || checkOlder) ? (
                     <li className="list-none">
                       <button
                         type="button"
@@ -4194,7 +4208,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           if (olderSettledShelf.loading) return;
                           olderSettledShelf.retry();
                           // A failed page was already counted when it was first asked for.
-                          if (!olderSettledShelf.failed) showMoreSettled();
+                          if (!olderSettledShelf.failed) {
+                            if (pageOlder) olderSettledShelf.loadNext();
+                            else showMoreSettled();
+                          }
                         }}
                         className={REVEAL_ROW_CLASS_NAME}
                       >
@@ -4204,18 +4221,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           ? gt`Loading`
                           : olderSettledShelf.failed
                             ? gt`Could not load older threads. Retry`
-                            : gt`${plural(
-                                {
-                                  count: Math.min(
-                                    hiddenSettledCount,
-                                    THREAD_LIST_SETTLED_PAGE_COUNT,
-                                  ),
-                                },
-                                {
-                                  one: part`Show ${{ count: Math.min(hiddenSettledCount, THREAD_LIST_SETTLED_PAGE_COUNT) }} more`,
-                                  other: part`Show ${{ count: Math.min(hiddenSettledCount, THREAD_LIST_SETTLED_PAGE_COUNT) }} more`,
-                                },
-                              )}`}
+                            : pageOlder
+                              ? gt`Check older threads`
+                              : gt`${plural(
+                                  {
+                                    count: Math.min(
+                                      hiddenSettledCount,
+                                      THREAD_LIST_SETTLED_PAGE_COUNT,
+                                    ),
+                                  },
+                                  {
+                                    one: part`Show ${{ count: Math.min(hiddenSettledCount, THREAD_LIST_SETTLED_PAGE_COUNT) }} more`,
+                                    other: part`Show ${{ count: Math.min(hiddenSettledCount, THREAD_LIST_SETTLED_PAGE_COUNT) }} more`,
+                                  },
+                                )}`}
                       </button>
                     </li>
                   ) : null}
