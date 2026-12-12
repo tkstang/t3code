@@ -1,0 +1,78 @@
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+
+import type { SidebarProjectSnapshot } from "~/sidebarProjectGrouping";
+import { useUiStateStore } from "~/uiStateStore";
+
+import {
+  isEmptySpaceScope,
+  resolveHeldSelection,
+  resolveHeldSpaceReveal,
+  spaceMembership,
+  type SpaceRow,
+  type HeldSpaceReveal,
+} from "./sidebarSpaces.logic";
+import { useSidebarSpacesStore } from "./sidebarSpacesStore";
+
+export interface SpaceRouteReveal extends HeldSpaceReveal<SidebarProjectSnapshot> {
+  readonly includes: ((row: SpaceRow) => boolean) | null;
+  readonly widensScope: boolean;
+}
+
+/**
+ * Upstream widens the project filter to All, and saves it, when history, a link or the palette
+ * opens a thread the filter hides. While a Space is selected, keep the Space and list the open
+ * thread in place instead, in its own folder in the folder layout, for as long as it stays open.
+ */
+export function useSpaceRouteReveal(input: {
+  readonly widensScope: boolean;
+  readonly scopedProjectKeys: ReadonlySet<string> | null;
+  readonly spaceProjectGroups: ReadonlyArray<SidebarProjectSnapshot>;
+  readonly allProjectGroups: ReadonlyArray<SidebarProjectSnapshot>;
+  readonly threads: readonly EnvironmentThreadShell[];
+  readonly routeThread: Pick<EnvironmentThreadShell, "environmentId" | "projectId"> | undefined;
+}): SpaceRouteReveal {
+  const persistedScopeKeys = useUiStateStore((store) => store.sidebarProjectScopeKeys);
+  const spaces = useSidebarSpacesStore((state) => state.spaces);
+  const selection = useSidebarSpacesStore((state) => state.selection);
+  const held = resolveHeldSelection({ spaces, selection }, persistedScopeKeys);
+  if (held === null) {
+    return {
+      includes: null,
+      widensScope: input.widensScope,
+      scopedProjectKeys: input.scopedProjectKeys,
+      revealProjectKey: null,
+      folderGroups: null,
+      revealFolderKey: null,
+    };
+  }
+  const projects = isEmptySpaceScope(held.appliedKeys) ? null : input.scopedProjectKeys;
+  const { includes, hasGroups } = spaceMembership(held.space, spaces, projects);
+  const reveal = resolveHeldSpaceReveal({
+    spaceIsEmpty: projects === null,
+    scopedProjectKeys: projects,
+    spaceProjectGroups: input.spaceProjectGroups,
+    allProjectGroups: input.allProjectGroups,
+    routeProjectKey:
+      input.routeThread === undefined
+        ? null
+        : `${input.routeThread.environmentId}:${input.routeThread.projectId}`,
+  });
+  if (!hasGroups) return { ...reveal, includes, widensScope: false };
+
+  // Restrict the partition and folder layout to known member projects, then
+  // check individual rows after partitioning to preserve Working return slots.
+  const keys = new Set(reveal.scopedProjectKeys);
+  for (const thread of input.threads) {
+    if (thread.group && includes(thread)) keys.add(`${thread.environmentId}:${thread.projectId}`);
+  }
+  return {
+    ...reveal,
+    includes,
+    widensScope: false,
+
+    scopedProjectKeys: keys,
+    folderGroups: input.allProjectGroups.filter((group) =>
+      group.memberProjectRefs.some((ref) => keys.has(`${ref.environmentId}:${ref.projectId}`)),
+    ),
+  };
+}
