@@ -14,6 +14,8 @@ import {
 import { useSidebarSpacesStore } from "./sidebarSpacesStore";
 
 export interface SpaceRouteReveal extends HeldSpaceReveal<SidebarProjectSnapshot> {
+  readonly filtersGroups: boolean;
+  readonly acrossProjects: boolean;
   readonly includes: ((row: SpaceRow) => boolean) | null;
   readonly widensScope: boolean;
 }
@@ -38,6 +40,8 @@ export function useSpaceRouteReveal(input: {
   if (held === null) {
     return {
       includes: null,
+      filtersGroups: false,
+      acrossProjects: false,
       widensScope: input.widensScope,
       scopedProjectKeys: input.scopedProjectKeys,
       revealProjectKey: null,
@@ -46,7 +50,7 @@ export function useSpaceRouteReveal(input: {
     };
   }
   const projects = isEmptySpaceScope(held.appliedKeys) ? null : input.scopedProjectKeys;
-  const { includes, hasGroups } = spaceMembership(held.space, spaces, projects);
+  const { includes, hasGroups, filtersGroups } = spaceMembership(held.space, spaces, projects);
   const reveal = resolveHeldSpaceReveal({
     spaceIsEmpty: projects === null,
     scopedProjectKeys: projects,
@@ -57,7 +61,8 @@ export function useSpaceRouteReveal(input: {
         ? null
         : `${input.routeThread.environmentId}:${input.routeThread.projectId}`,
   });
-  if (!hasGroups) return { ...reveal, includes, widensScope: false };
+  if (!hasGroups)
+    return { ...reveal, includes, filtersGroups, acrossProjects: false, widensScope: false };
 
   // Restrict the partition and folder layout to known member projects, then
   // check individual rows after partitioning to preserve Working return slots.
@@ -68,8 +73,9 @@ export function useSpaceRouteReveal(input: {
   return {
     ...reveal,
     includes,
+    filtersGroups,
+    acrossProjects: true,
     widensScope: false,
-
     scopedProjectKeys: keys,
     folderGroups: input.allProjectGroups.filter((group) =>
       group.memberProjectRefs.some((ref) => keys.has(`${ref.environmentId}:${ref.projectId}`)),
