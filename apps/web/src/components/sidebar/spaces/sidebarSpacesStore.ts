@@ -1,8 +1,10 @@
+import { useUiStateStore } from "~/uiStateStore";
 import { create } from "zustand";
 
 import {
   DEFAULT_SIDEBAR_SPACES_STATE,
   makeSpaceId,
+  resolveHeldSelection,
   sanitizeSidebarSpacesState,
   type AutomationFilterMode,
   type SidebarSpace,
@@ -44,7 +46,13 @@ function write(state: SidebarSpacesState) {
 }
 
 interface SidebarSpacesStore extends SidebarSpacesState {
-  addSpace: (name: string, projectKeys: ReadonlyArray<string>, rest?: boolean) => string | null;
+  addSpace: (
+    name: string,
+    projectKeys: ReadonlyArray<string>,
+    rest?: boolean,
+    groupIds?: readonly string[],
+  ) => string | null;
+  toggleMember: (id: string, field: "groupIds" | "projectKeys", key: string) => void;
   updateSpaceKeys: (id: string, projectKeys: ReadonlyArray<string>) => void;
   renameSpace: (id: string, name: string) => void;
   removeSpace: (id: string) => void;
@@ -58,7 +66,7 @@ interface SidebarSpacesStore extends SidebarSpacesState {
 
 export const useSidebarSpacesStore = create<SidebarSpacesStore>((set, get) => ({
   ...read(),
-  addSpace: (name, projectKeys, rest) => {
+  addSpace: (name, projectKeys, rest, groupIds) => {
     const trimmed = name.trim();
     if (trimmed === "") return null;
     const id = makeSpaceId(trimmed, get().spaces);
@@ -66,11 +74,23 @@ export const useSidebarSpacesStore = create<SidebarSpacesStore>((set, get) => ({
       id,
       name: trimmed,
       projectKeys: rest ? [] : [...projectKeys],
+      ...(groupIds?.length && !rest ? { groupIds } : {}),
       ...(rest ? { rest: true } : {}),
     };
     set((state) => ({ spaces: [...state.spaces, space] }));
     return id;
   },
+  toggleMember: (id, field, key) =>
+    set((state) => ({
+      spaces: state.spaces.map((space) => {
+        if (space.id !== id || space.rest) return space;
+        const keys = space[field] ?? [];
+        return {
+          ...space,
+          [field]: keys.includes(key) ? keys.filter((k) => k !== key) : [...keys, key],
+        };
+      }),
+    })),
   updateSpaceKeys: (id, projectKeys) =>
     set((state) => ({
       spaces: state.spaces.map((space) =>
@@ -83,11 +103,16 @@ export const useSidebarSpacesStore = create<SidebarSpacesStore>((set, get) => ({
         space.id === id && name.trim() !== "" ? { ...space, name: name.trim() } : space,
       ),
     })),
-  removeSpace: (id) =>
+  removeSpace: (id) => {
+    const ui = useUiStateStore.getState();
+    if (resolveHeldSelection(get(), ui.sidebarProjectScopeKeys)?.space.id === id) {
+      ui.setSidebarProjectScopeKeys([]);
+    }
     set((state) => ({
       spaces: state.spaces.filter((s) => s.id !== id),
       selection: state.selection?.spaceId === id ? null : state.selection,
-    })),
+    }));
+  },
   setSelection: (selection) => set({ selection }),
   moveSpace: (id, direction) =>
     set((state) => {

@@ -7,15 +7,15 @@ import {
   isEmptySpaceScope,
   resolveHeldSelection,
   resolveHeldSpaceReveal,
+  spaceMembership,
+  type SpaceRow,
   type HeldSpaceReveal,
 } from "./sidebarSpaces.logic";
 import { useSidebarSpacesStore } from "./sidebarSpacesStore";
 
 export interface SpaceRouteReveal extends HeldSpaceReveal<SidebarProjectSnapshot> {
-  /** Whether the route reveal should widen (and persist) the scope to All, as upstream does. */
+  readonly includes: ((row: SpaceRow) => boolean) | null;
   readonly widensScope: boolean;
-  /** The held Space has no projects: the sidebar lists only the open thread. */
-  readonly spaceIsEmpty: boolean;
 }
 
 /**
@@ -28,6 +28,7 @@ export function useSpaceRouteReveal(input: {
   readonly scopedProjectKeys: ReadonlySet<string> | null;
   readonly spaceProjectGroups: ReadonlyArray<SidebarProjectSnapshot>;
   readonly allProjectGroups: ReadonlyArray<SidebarProjectSnapshot>;
+  readonly threads: readonly EnvironmentThreadShell[];
   readonly routeThread: Pick<EnvironmentThreadShell, "environmentId" | "projectId"> | undefined;
 }): SpaceRouteReveal {
   const persistedScopeKeys = useUiStateStore((store) => store.sidebarProjectScopeKeys);
@@ -36,27 +37,42 @@ export function useSpaceRouteReveal(input: {
   const held = resolveHeldSelection({ spaces, selection }, persistedScopeKeys);
   if (held === null) {
     return {
+      includes: null,
       widensScope: input.widensScope,
       scopedProjectKeys: input.scopedProjectKeys,
       revealProjectKey: null,
       folderGroups: null,
       revealFolderKey: null,
-      spaceIsEmpty: false,
     };
   }
-  const spaceIsEmpty = isEmptySpaceScope(held.appliedKeys);
+  const projects = isEmptySpaceScope(held.appliedKeys) ? null : input.scopedProjectKeys;
+  const { includes, hasGroups } = spaceMembership(held.space, spaces, projects);
+  const reveal = resolveHeldSpaceReveal({
+    spaceIsEmpty: projects === null,
+    scopedProjectKeys: projects,
+    spaceProjectGroups: input.spaceProjectGroups,
+    allProjectGroups: input.allProjectGroups,
+    routeProjectKey:
+      input.routeThread === undefined
+        ? null
+        : `${input.routeThread.environmentId}:${input.routeThread.projectId}`,
+  });
+  if (!hasGroups) return { ...reveal, includes, widensScope: false };
+
+  // Restrict the partition and folder layout to known member projects, then
+  // check individual rows after partitioning to preserve Working return slots.
+  const keys = new Set(reveal.scopedProjectKeys);
+  for (const thread of input.threads) {
+    if (thread.group && includes(thread)) keys.add(`${thread.environmentId}:${thread.projectId}`);
+  }
   return {
+    ...reveal,
+    includes,
     widensScope: false,
-    spaceIsEmpty,
-    ...resolveHeldSpaceReveal({
-      spaceIsEmpty,
-      scopedProjectKeys: input.scopedProjectKeys,
-      spaceProjectGroups: input.spaceProjectGroups,
-      allProjectGroups: input.allProjectGroups,
-      routeProjectKey:
-        input.routeThread === undefined
-          ? null
-          : `${input.routeThread.environmentId}:${input.routeThread.projectId}`,
-    }),
+
+    scopedProjectKeys: keys,
+    folderGroups: input.allProjectGroups.filter((group) =>
+      group.memberProjectRefs.some((ref) => keys.has(`${ref.environmentId}:${ref.projectId}`)),
+    ),
   };
 }

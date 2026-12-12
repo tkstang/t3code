@@ -20,13 +20,13 @@ const threadKey = (thread: Pick<EnvironmentThreadShell, "environmentId" | "id">)
 /**
  * The one sidebar hook for the automation filter and a Space's in-place reveal: decides which
  * of the sidebar's rows its sections leave out. The rows themselves still reach the partition,
- * so the Working observer and Settled counts see them. Search always sees every thread.
+ * so the Working observer and Settled counts see them. Search ignores the automation filter within the Space.
  */
 export function useSidebarInboxThreads(input: {
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly isSearching: boolean;
   readonly routeThreadKey: string | null;
-  readonly spaceReveal: Pick<SpaceRouteReveal, "revealProjectKey" | "spaceIsEmpty">;
+  readonly spaceReveal: Pick<SpaceRouteReveal, "includes">;
 }): SidebarInboxHiding | null {
   const mode = useSidebarSpacesStore((state) => state.automationFilter);
   const includeAgentLaunched = useSidebarSpacesStore((state) => state.hideAgentLaunched);
@@ -38,31 +38,34 @@ export function useSidebarInboxThreads(input: {
     includeAgentLaunched,
     rowEnvironmentIds,
   });
-  if (input.isSearching) return null;
-  const { revealProjectKey, spaceIsEmpty } = input.spaceReveal;
-  const hiddenAutomation = resolveHiddenInboxKeys(input.threads, {
-    mode,
-    automationKeys,
-    routeThreadKey: input.routeThreadKey,
-    describe: (thread) => ({
-      key: threadKey(thread),
-      pinnedAt: thread.pinnedAt,
-      needsUser: automationThreadNeedsUser(thread),
-    }),
-  });
-  if (!spaceIsEmpty && revealProjectKey === null) {
+  const { includes } = input.spaceReveal;
+  const hiddenAutomation = input.isSearching
+    ? new Set<string>()
+    : resolveHiddenInboxKeys(input.threads, {
+        mode,
+        automationKeys,
+        routeThreadKey: input.routeThreadKey,
+        describe: (thread) => ({
+          key: threadKey(thread),
+          pinnedAt: thread.pinnedAt,
+          needsUser: automationThreadNeedsUser(thread),
+        }),
+      });
+  if (!includes) {
     return hiddenAutomation.size === 0
       ? null
       : { hiddenKeys: hiddenAutomation, automationKeys: hiddenAutomation };
   }
   // An empty Space lists nothing; a revealed out-of-Space thread lists alone.
   const hiddenKeys = new Set(hiddenAutomation);
+  const counted = new Set(hiddenAutomation);
   for (const thread of input.threads) {
     const key = threadKey(thread);
-    if (key === input.routeThreadKey) continue;
-    if (spaceIsEmpty || `${thread.environmentId}:${thread.projectId}` === revealProjectKey) {
+    if (!input.isSearching && key === input.routeThreadKey) continue;
+    if (!includes(thread)) {
+      counted.delete(key);
       hiddenKeys.add(key);
     }
   }
-  return { hiddenKeys, automationKeys: hiddenAutomation };
+  return { hiddenKeys, automationKeys: counted };
 }
