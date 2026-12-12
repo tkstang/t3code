@@ -2502,7 +2502,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     });
   };
   const checkOlder = spaceReveal.filtersGroups && olderSettledShelf.hasOlder;
-  const pageOlder = checkOlder && renderedSettledThreads.length < settledVisibleCount;
+  const pageOlder =
+    checkOlder && (hiddenSettledCount === 0 || renderedSettledThreads.length < settledVisibleCount);
   const hasProjectFolders = projectFolders !== null && projectFolders.length > 0;
   // Subscribe to draft content only when an otherwise empty sidebar could toggle its empty state.
   const canShowEmptyState =
