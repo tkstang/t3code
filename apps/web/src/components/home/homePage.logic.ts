@@ -493,10 +493,22 @@ export function latestBriefing(
       .filter((m) => m.role === "user" && m.scheduledTaskId && ids.has(m.scheduledTaskId))
       .map((m) => m.id),
   );
+  // A continuation has its own synthetic prompt. Follow only chains rooted in this schedule.
+  const owned = new Set<OrchestrationV2ThreadProjection["runs"][number]["id"]>();
   const runs = projection.runs
-    .filter((run) => prompts.has(run.userMessageId))
-    .sort((a, b) => b.ordinal - a.ordinal);
-  const working = runs.some((run) => run.completedAt === null);
+    .toSorted((a, b) => a.ordinal - b.ordinal)
+    .filter((run) => {
+      const parent =
+        run.restartContinuationOfRunId ??
+        run.manualContinuationOfRunId ??
+        run.usageLimitContinuationOfRunId;
+      if (!prompts.has(run.userMessageId) && !(parent && owned.has(parent))) return false;
+      owned.add(run.id);
+      return true;
+    })
+    .reverse();
+  const held = runs.some((run) => run.queueHeld && run.status === "queued");
+  const working = runs.some((run) => run.completedAt === null && !run.queueHeld);
   const last = runs.find((run) => run.completedAt !== null);
   for (const run of runs) {
     if (run.status !== "completed" || !run.completedAt) continue;
@@ -510,6 +522,7 @@ export function latestBriefing(
     if (!body) continue;
     return {
       working,
+      held,
       failed: run !== last,
       answer: {
         at: DateTime.formatIso(run.completedAt),
@@ -524,5 +537,5 @@ export function latestBriefing(
       },
     };
   }
-  return { working, failed: !!last, answer: null };
+  return { working, held, failed: !!last, answer: null };
 }
