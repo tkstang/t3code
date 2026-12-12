@@ -53,7 +53,7 @@ interface OverlayProps {
  */
 export function SplitDropOverlay(props: OverlayProps) {
   const ghost = useThreadContextDragGhost();
-  return ghost === null ? null : <ActiveOverlay {...props} ghost={ghost} />;
+  return ghost === null || ghost.folderMove ? null : <ActiveOverlay {...props} ghost={ghost} />;
 }
 
 function hitTest(
@@ -83,6 +83,8 @@ function hitTest(
   const paneRef = key === null ? routeRef : parseScopedThreadKey(key);
   if (paneRef === null) return null;
   const pane = host.getBoundingClientRect();
+  if (point.x < pane.left || point.x >= pane.right || point.y < pane.top || point.y >= pane.bottom)
+    return null;
   const composer = host.querySelector<HTMLElement>(COMPOSER_SELECTOR);
   const form = composer?.getBoundingClientRect();
   const hasForm = form !== undefined && form.height > 0;
