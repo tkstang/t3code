@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { useEffect, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { useEffect, useRef, type MouseEvent as ReactMouseEvent } from "react";
 
 import ChatView from "../components/ChatView";
 import { startPaletteThreadDrag } from "../components/CommandPalette.drag";
@@ -118,13 +118,16 @@ export function SplitSecondaryPane(props: {
   // the routed pane draws, so the pane takes the route.
   const panelOpen = useRightPanelStore((state) => state.byThreadKey[key]?.isOpen === true);
   const panelActions = useRightPanelStore((state) => state.userActionRevisionByThreadKey[key] ?? 0);
-  const [panelActionsAtMount] = useState(panelActions);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- routes to this pane when it opens something in its right panel
-  useEffect(() => {
-    if (panelOpen && panelActions !== panelActionsAtMount) onFocus();
-  }, [onFocus, panelActions, panelActionsAtMount, panelOpen]);
-
   const poppedOut = useThreadPopout(threadRef) !== undefined;
+  // Pop-outs own their panel. Consume those actions even while this slot is a placeholder.
+  const previous = useRef({ panelActions, poppedOut });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focus only for a new panel action inside the secondary pane
+  useEffect(() => {
+    const last = previous.current;
+    previous.current = { panelActions, poppedOut };
+    if (panelOpen && !poppedOut && !last.poppedOut && panelActions !== last.panelActions) onFocus();
+  }, [onFocus, panelActions, panelOpen, poppedOut]);
+
   const panel: SideChatParentPanel = {
     hostRef: threadRef,
     openToolDiff: (target) => {
