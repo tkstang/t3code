@@ -366,5 +366,5 @@ export function spaceMembership(
     const project = projects?.has(`${row.environmentId}:${row.projectId}`) ?? false;
     return space.rest ? project && !group : project || group;
   };
-  return { includes, hasGroups: !space.rest && groups.size > 0 };
+  return { includes, hasGroups: !space.rest && groups.size > 0, filtersGroups: groups.size > 0 };
 }
