@@ -15,6 +15,7 @@ import {
   deriveRecentAutomationRuns,
   deriveWaitingForYou,
   formatAgo,
+  latestBriefing,
   openPullRequestsSummary,
   pullRequestAttention,
   shellFeedState,
@@ -479,5 +480,45 @@ describe("formatAgo", () => {
     expect(formatAgo("2026-12-10T11:15:00.000Z", nowMs)).toBe("45m");
     expect(formatAgo("2026-12-09T12:00:00.000Z", nowMs)).toBe("24h");
     expect(formatAgo("2026-12-07T12:00:00.000Z", nowMs)).toBe("3d");
+  });
+});
+
+it("keeps the latest completed scheduled briefing through later chat, a failed run and a refresh", () => {
+  const at = DateTime.makeUnsafe(NOW);
+  const turn = (ordinal: number, task: string | undefined, status = "completed") => ({
+    run: {
+      id: `r${ordinal}`,
+      ordinal,
+      userMessageId: `m${ordinal}`,
+      status,
+      completedAt: status === "running" ? null : at,
+    },
+    messages: [
+      { role: "user", id: `m${ordinal}`, scheduledTaskId: task },
+      {
+        role: "assistant",
+        runId: `r${ordinal}`,
+        text: `HOME BRIEFING\nNext Report ${ordinal}`,
+        streaming: false,
+      },
+    ],
+  });
+  const turns = [
+    turn(1, "am"),
+    turn(2, "noon"),
+    turn(3, undefined),
+    turn(4, "other"),
+    turn(5, "pm", "failed"),
+    turn(6, "am", "running"),
+  ];
+  const projection = {
+    runs: turns.map((t) => t.run),
+    messages: turns.flatMap((t) => t.messages),
+  } as unknown as Parameters<typeof latestBriefing>[0];
+  const tasks = ["am", "noon", "pm"].map((id) => ({ id: id as ScheduledTask["id"] }));
+  expect(latestBriefing(projection, tasks)).toEqual({
+    answer: { at: NOW, lines: ["Next Report 2"] },
+    working: true,
+    failed: true,
   });
 });
