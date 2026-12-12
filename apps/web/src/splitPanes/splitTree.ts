@@ -203,7 +203,7 @@ export function placementsAt(root: PaneNode, path: PanePath, side: Side): Readon
 }
 
 /** Room a node needs along `axis` for every pane in it to reach its minimum. */
-export function minExtent(node: PaneNode, axis: Axis): number {
+function minExtent(node: PaneNode, axis: Axis): number {
   if (node.kind === "leaf") return MIN_PANE_PX[axis];
   const extents = node.children.map((child) => minExtent(child.node, axis));
   return node.axis === axis
