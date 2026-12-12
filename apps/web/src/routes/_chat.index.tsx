@@ -21,6 +21,7 @@ import {
   useVisibleThreadShells,
 } from "../state/entities";
 import { useEnvironments } from "../state/environments";
+import { HomeStartupGate } from "../components/home/HomeStartupGate";
 
 function ChatIndexRouteView() {
   const { authGateState } = Route.useRouteContext();
@@ -31,7 +32,12 @@ function ChatIndexRouteView() {
     if (environments.length === 0) return <HostedEmptyState />;
   }
 
-  return <IndexDraftLanding />;
+  // Custom build: at app startup, Home can replace the draft landing (opt-in on the Home page).
+  return (
+    <HomeStartupGate>
+      <IndexDraftLanding />
+    </HomeStartupGate>
+  );
 }
 
 function IndexDraftLanding() {
