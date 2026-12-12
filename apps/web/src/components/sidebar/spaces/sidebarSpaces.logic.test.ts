@@ -11,6 +11,7 @@ import {
   resolveHeldSpaceReveal,
   resolveSpaceScopeKeys,
   spaceSelectionKeys,
+  spaceMembership,
   sanitizeSidebarSpacesState,
   stepSpace,
   trackSwipe,
@@ -268,4 +269,24 @@ describe("resolveHeldSpaceReveal", () => {
     expect(reveal.revealProjectKey).toBeNull();
     expect(reveal.folderGroups).toBeNull();
   });
+});
+
+it("keeps group membership across hosts and reload without claiming sibling threads", () => {
+  const { spaces: saved } = sanitizeSidebarSpacesState({
+    spaces: [{ ...work, groupIds: ["g", "g", null] }, personal],
+  });
+  const member = { environmentId: "remote", projectId: "vault", group: { id: "g" } };
+  const sibling = { ...member, group: null };
+  const mixed = spaceMembership(saved[0]!, saved, new Set(["local:app"]));
+  expect(mixed.includes(member)).toBe(true);
+  expect(mixed.includes({ ...member, environmentId: "local" })).toBe(true);
+  expect(mixed.includes(sibling)).toBe(false);
+  expect(mixed.includes({ environmentId: "local", projectId: "app" })).toBe(true);
+  const rest = spaceMembership(personal, saved, new Set(["remote:vault"]));
+  expect(rest.includes(member)).toBe(false);
+  expect(rest.includes(sibling)).toBe(true);
+  expect(resolveActiveSpaceId({ spaces: saved, selection: null }, work.projectKeys)).toBeNull();
+  const only = spaceMembership({ ...saved[0]!, projectKeys: [] }, saved, null);
+  expect(only.includes(member)).toBe(true);
+  expect(only.includes(sibling)).toBe(false);
 });

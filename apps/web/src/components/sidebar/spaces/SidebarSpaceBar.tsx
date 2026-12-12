@@ -1,4 +1,5 @@
 /* oxlint-disable t3code/no-untranslated-copy -- personal English-only customization; translating would add keys to all 11 locale catalogs, a rebase conflict on every nightly */
+import { useNavigate } from "@tanstack/react-router";
 import { BotIcon, EllipsisIcon } from "lucide-react";
 import { useEffect, useState, type RefObject } from "react";
 
@@ -44,6 +45,7 @@ export function SidebarSpaceBar(props: {
   readonly gestureContainerRef: RefObject<HTMLElement | null>;
   readonly hiddenAutomationCount: number;
 }) {
+  const navigate = useNavigate();
   const store = useSidebarSpacesStore();
   const [naming, setNaming] = useState<{ rest: boolean } | null>(null);
   const [draftName, setDraftName] = useState("");
@@ -53,7 +55,8 @@ export function SidebarSpaceBar(props: {
   const activeId = resolveActiveSpaceId(store, persistedScopeKeys);
   const activeSpace = store.spaces.find((space) => space.id === activeId) ?? null;
   const held = resolveHeldSelection(store, persistedScopeKeys);
-  const activeSpaceIsEmpty = held !== null && isEmptySpaceScope(held.appliedKeys);
+  const activeSpaceIsEmpty =
+    held !== null && !held.space.groupIds?.length && isEmptySpaceScope(held.appliedKeys);
 
   // A held Space follows its projects as hosts connect and projects are added or claimed.
   const syncKeys = planSpaceSync(store, persistedScopeKeys, pickableKeys);
@@ -206,6 +209,9 @@ export function SidebarSpaceBar(props: {
           ) : null}
           <MenuGroup>
             <MenuGroupLabel>{`Spaces`}</MenuGroupLabel>
+            <MenuItem onClick={() => void navigate({ to: "/settings/spaces" })}>
+              <MenuItemLabel>Manage Spaces…</MenuItemLabel>
+            </MenuItem>
             <MenuItem
               disabled={props.projectScopeKeys.length === 0}
               onClick={() => setNaming({ rest: false })}

@@ -11,6 +11,8 @@ export interface SidebarSpace {
   readonly name: string;
   /** Logical project group keys (`SidebarProjectSnapshot.projectKey`). */
   readonly projectKeys: ReadonlyArray<string>;
+  /** A group spans environments. Keep its ID even while its hosts are offline. */
+  readonly groupIds?: readonly string[];
   /** True: every pickable project that no other Space lists ("everything else"). */
   readonly rest?: boolean;
 }
@@ -63,10 +65,12 @@ export function sanitizeSidebarSpacesState(value: unknown): SidebarSpacesState {
     const name = typeof space.name === "string" ? space.name.trim() : "";
     if (id === "" || id === ALL_SPACE_ID || name === "" || seen.has(id)) continue;
     seen.add(id);
+    const groupIds = sanitizeKeys(space.groupIds);
     spaces.push({
       id,
       name,
       projectKeys: sanitizeKeys(space.projectKeys),
+      ...(groupIds.length && !space.rest ? { groupIds } : {}),
       ...(space.rest === true ? { rest: true } : {}),
     });
   }
@@ -223,6 +227,7 @@ export function resolveActiveSpaceId(
   const match = state.spaces.find(
     (space) =>
       !space.rest &&
+      !space.groupIds?.length &&
       space.projectKeys.length > 0 &&
       sameKeySet(space.projectKeys, persistedScopeKeys),
   );
@@ -340,4 +345,26 @@ export function trackSwipe(
     };
   }
   return { tracker: { accumulated, lastAt: sample.timeStamp, axis, locked: false }, move: 0 };
+}
+
+export interface SpaceRow {
+  readonly environmentId: string;
+  readonly projectId: string;
+  readonly group?: { readonly id: string } | null | undefined;
+}
+
+// The saved project filter contains only whole projects. Widening that filter to
+// a group's projects would also admit every unrelated thread in those projects.
+export function spaceMembership(
+  space: SidebarSpace,
+  spaces: readonly SidebarSpace[],
+  projects: ReadonlySet<string> | null,
+) {
+  const groups = new Set(space.rest ? spaces.flatMap((s) => s.groupIds ?? []) : space.groupIds);
+  const includes = (row: SpaceRow) => {
+    const group = !!row.group && groups.has(row.group.id);
+    const project = projects?.has(`${row.environmentId}:${row.projectId}`) ?? false;
+    return space.rest ? project && !group : project || group;
+  };
+  return { includes, hasGroups: !space.rest && groups.size > 0 };
 }
