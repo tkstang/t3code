@@ -259,7 +259,7 @@ export function HomePage() {
         <div className="mx-auto grid max-w-6xl gap-4 p-4 lg:grid-cols-2">
           <HomeBriefing
             feeds={tasksByEnvironment}
-            loading={taskCoverage.kind === "loading"}
+            coverage={taskCoverage}
             environmentLabel={environmentLabel}
             openThread={openThread}
           />
