@@ -14,6 +14,7 @@ import {
 import { useSidebarSpacesStore } from "./sidebarSpacesStore";
 
 export interface SpaceRouteReveal extends HeldSpaceReveal<SidebarProjectSnapshot> {
+  readonly revealOpenThread: boolean;
   readonly filtersGroups: boolean;
   readonly acrossProjects: boolean;
   readonly includes: ((row: SpaceRow) => boolean) | null;
@@ -40,6 +41,7 @@ export function useSpaceRouteReveal(input: {
   if (held === null) {
     return {
       includes: null,
+      revealOpenThread: true,
       filtersGroups: false,
       acrossProjects: false,
       widensScope: input.widensScope,
@@ -51,18 +53,27 @@ export function useSpaceRouteReveal(input: {
   }
   const projects = isEmptySpaceScope(held.appliedKeys) ? null : input.scopedProjectKeys;
   const { includes, hasGroups, filtersGroups } = spaceMembership(held.space, spaces, projects);
+  // Unspaced stays strictly unassigned, even when a claimed thread is open.
+  const revealOpenThread = !held.space.rest;
   const reveal = resolveHeldSpaceReveal({
     spaceIsEmpty: projects === null,
     scopedProjectKeys: projects,
     spaceProjectGroups: input.spaceProjectGroups,
     allProjectGroups: input.allProjectGroups,
     routeProjectKey:
-      input.routeThread === undefined
+      !revealOpenThread || input.routeThread === undefined
         ? null
         : `${input.routeThread.environmentId}:${input.routeThread.projectId}`,
   });
   if (!hasGroups)
-    return { ...reveal, includes, filtersGroups, acrossProjects: false, widensScope: false };
+    return {
+      ...reveal,
+      revealOpenThread,
+      includes,
+      filtersGroups,
+      acrossProjects: false,
+      widensScope: false,
+    };
 
   // Restrict the partition and folder layout to known member projects, then
   // check individual rows after partitioning to preserve Working return slots.
@@ -72,6 +83,7 @@ export function useSpaceRouteReveal(input: {
   }
   return {
     ...reveal,
+    revealOpenThread,
     includes,
     filtersGroups,
     acrossProjects: true,

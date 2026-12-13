@@ -57,6 +57,7 @@ import { useThreadSelectionStore } from "../threadSelectionStore";
 import { useUiStateStore } from "../uiStateStore";
 import type { Project } from "../types";
 import Sidebar from "./Sidebar";
+import { useSidebarSpacesStore } from "./sidebar/spaces/sidebarSpacesStore";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
 import { SidebarProvider } from "./ui/sidebar";
@@ -1364,4 +1365,60 @@ describe("sidebar thread group collapse", () => {
     await expect.element(heading("snoozed")).toHaveAttribute("aria-expanded", "true");
     expect(heading("active").getAttribute("aria-expanded")).toBe("true");
   });
+});
+
+it("keeps even the open thread out of Unspaced while its group or project belongs to another Space", async () => {
+  using stack = new DisposableStack();
+  const original = useSidebarSpacesStore.getState();
+  const ui = useUiStateStore.getState();
+  stack.defer(() => useSidebarSpacesStore.setState(original));
+  stack.defer(() => ui.setSidebarProjectScopeKeys(ui.sidebarProjectScopeKeys));
+  ui.setSidebarProjectScopeKeys([]);
+  const web = project("web"),
+    work = project("work");
+  const grouped = { ...threadShell(web.id, 0), group: { id: "g", name: "Clients" } };
+  const other = threadShell(web.id, 1);
+  const claimed = threadShell(work.id, 2);
+  const threadRef = scopeThreadRef(grouped.environmentId, grouped.id);
+  vi.mocked(useProjects).mockReturnValue([web, work]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([grouped, other, claimed]);
+  vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef });
+  vi.mocked(useHandleNewThread).mockReturnValue({
+    activeDraftThread: null,
+    activeThread: null,
+    defaultProjectRef: null,
+    defaultProjectFallbackReady: true,
+    handleNewThread: vi.fn(),
+    routeDraftId: null,
+    routeThreadRef: threadRef,
+  });
+  useSidebarSpacesStore.setState({
+    spaces: [
+      { id: "personal", name: "Personal", projectKeys: [], groupIds: ["g"] },
+      { id: "pmc", name: "PMC", projectKeys: ["local:/projects/work"] },
+    ],
+    selection: null,
+  });
+  await using screen = await render(
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>,
+  );
+  await screen.getByRole("button", { name: "Spaces", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Add Unspaced" }).click();
+  await expect
+    .element(screen.getByRole("button", { name: "Unspaced" }))
+    .toHaveAttribute("aria-pressed", "true");
+  await expect.element(screen.getByText("Thread 1").first()).toBeInTheDocument();
+  await expect.element(screen.getByText("Thread 0")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Thread 2")).not.toBeInTheDocument();
+  await act(() => useSidebarSpacesStore.getState().toggleMember("personal", "groupIds", "g"));
+  await expect.element(screen.getByText("Thread 0").first()).toBeInTheDocument();
+  await act(() =>
+    useSidebarSpacesStore.getState().toggleMember("personal", "projectKeys", "local:/projects/web"),
+  );
+  await expect.element(screen.getByText("Thread 0")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Thread 1")).not.toBeInTheDocument();
+  await act(() => useSidebarSpacesStore.getState().removeSpace("pmc"));
+  await expect.element(screen.getByText("Thread 2").first()).toBeInTheDocument();
 });

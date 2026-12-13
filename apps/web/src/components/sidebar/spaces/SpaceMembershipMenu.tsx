@@ -24,7 +24,6 @@ function createWithMember({ field, memberKey, name }: Member) {
   store.addSpace(
     label,
     field === "projectKeys" ? [memberKey] : [],
-    false,
     field === "groupIds" ? [memberKey] : [],
   );
 }
