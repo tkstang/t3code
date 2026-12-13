@@ -74,6 +74,7 @@ import { m, type MessageResolver, type Unresolved } from "~/i18n/messages";
 import { resolveFilterOptions } from "../pullRequest/pullRequestListOptions";
 import { IssueFiltersMenu } from "./IssueListFilterPickers";
 import { issueFilterProjects, issueListTargets, issueProjectKeys } from "./issuesSearch.logic";
+import { GitHubProjectButton, GitHubProjectViews } from "./GitHubProjectViews";
 import { ISSUE_SAVED_VIEWS } from "./issueSavedViews";
 import { SavedViewsMenu } from "~/components/SavedViewsMenu";
 import { PullRequestCompactFilterMenu } from "../pullRequest/PullRequestCompactFilterMenu";
@@ -579,7 +580,12 @@ export function IssuesPage() {
   const showTracker = groups.length > 1;
   const noneAnswered = list.answers.length === 0;
 
-  const listBody: ReactNode = !issuesSupported ? (
+  const [showProject, setShowProject] = useState(false);
+  const canShowProject = !search.host || search.host.toLowerCase() === "github.com";
+  const projectOpen = canShowProject && showProject;
+  const listBody: ReactNode = projectOpen ? (
+    <GitHubProjectViews onExit={() => setShowProject(false)} />
+  ) : !issuesSupported ? (
     <PullRequestsUnavailableState
       title={gt`Issues unavailable`}
       error={gt`Update this environment's T3 Code server to browse issues.`}
@@ -776,7 +782,7 @@ export function IssuesPage() {
 
           <div className="topbar-scroll-fade scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto">
             <WorkspacePageContainer width="expanded" className="min-h-full gap-4">
-              <div className="flex flex-wrap items-center gap-2">
+              <div className={projectOpen ? "hidden" : "flex flex-wrap items-center gap-2"}>
                 <div className="min-w-0 basis-full @lg/issue-list:min-w-48 @lg/issue-list:basis-0 @lg/issue-list:flex-1">
                   <PullRequestSearchInput
                     value={search.q ?? ""}
@@ -834,6 +840,7 @@ export function IssuesPage() {
                     })
                   }
                 />
+                {canShowProject && <GitHubProjectButton onOpen={() => setShowProject(true)} />}
                 {hostOptions.length > 1 ? (
                   <FilterMenu
                     label={gt`Filter by tracker`}

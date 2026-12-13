@@ -1,3 +1,4 @@
+import { page } from "vite-plus/test/browser";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   EnvironmentId,
@@ -237,4 +238,89 @@ describe("IssuesPage selection", () => {
 
     expect(writeText).toHaveBeenCalledWith("https://github.com/owner/repo/issues/7");
   });
+});
+
+it("keeps project reads separate from tracker state and forgets access on exit", async () => {
+  using setupState = setup();
+  state.search = { who: "all", status: "open" };
+  setupState.registry.set(answers, [[environmentId, issuePage("7", "Original issue", "next")]]);
+  await using screen = await render(
+    <RegistryContext value={setupState.registry}>
+      <IssuesPage />
+    </RegistryContext>,
+  );
+  const url = "https://github.com/users/example/projects/8";
+  const view = {
+    number: 3,
+    name: "Work",
+    filter: "is:open",
+    layout: "TABLE_LAYOUT",
+    groupByFields: { nodes: [{ dataType: "REPOSITORY" }] },
+    sortByFields: { nodes: [] },
+  };
+  const views = {
+    nodes: [view, { ...view, number: 6, name: "Waiting", filter: "label:waiting" }],
+    pageInfo: { hasNextPage: false },
+  };
+  const project = (data: object) =>
+    Response.json({
+      data: {
+        viewer: { login: "example", projectV2: { id: "project", title: "Example board", ...data } },
+      },
+    });
+  using api = vi
+    .spyOn(window, "fetch")
+    .mockRejectedValue(new Error("Unexpected fetch"))
+    .mockResolvedValueOnce(project({ views }))
+    .mockResolvedValueOnce(
+      project({
+        items: {
+          nodes: [
+            {
+              type: "ISSUE",
+              content: {
+                number: 7,
+                title: "Project issue",
+                bodyText: "Review the new import process.",
+                repository: { nameWithOwner: "example/library" },
+              },
+            },
+          ],
+          pageInfo: { hasNextPage: false },
+        },
+      }),
+    )
+    .mockResolvedValueOnce(project({ views }))
+    .mockResolvedValueOnce(project({ items: { nodes: [], pageInfo: { hasNextPage: false } } }))
+    .mockResolvedValueOnce(new Response(null, { status: 403 }));
+  const open = screen.getByRole("button", { name: "GitHub Project" });
+  await open.click();
+  await screen.getByLabelText("Project URL").fill(url);
+  await screen.getByLabelText("GitHub token").fill("example-credential");
+  await screen.getByRole("button", { name: "Connect project" }).click();
+  await expect.element(screen.getByRole("heading", { name: "example/library" })).toBeVisible();
+  await screen.getByText("Project issue").click();
+  await expect.element(screen.getByText("Review the new import process.")).toBeVisible();
+  await expect
+    .element(screen.getByRole("link", { name: "Open issue on GitHub" }))
+    .toHaveAttribute("href", "https://github.com/example/library/issues/7");
+  await screen.getByRole("combobox", { name: "Project view" }).click();
+  await page.getByRole("option", { name: "Waiting" }).click();
+  await expect.element(screen.getByText("No issues match this view.")).toBeVisible();
+  await expect
+    .element(screen.getByRole("link", { name: "Open view on GitHub" }))
+    .toHaveAttribute("href", url + "/views/6");
+  expect(JSON.parse(String(api.mock.calls[3]?.[1]?.body)).variables.filter).toBe("label:waiting");
+  await screen.getByRole("button", { name: "Issue list" }).click();
+  await expect.element(screen.getByText("Original issue")).toBeVisible();
+  await open.click();
+  await expect.element(screen.getByLabelText("GitHub token")).toHaveValue("");
+  await screen.getByLabelText("Project URL").fill(url);
+  await screen.getByLabelText("GitHub token").fill("example-credential");
+  await screen.getByRole("button", { name: "Connect project" }).click();
+  await expect.element(screen.getByText(/Check the owner/)).toBeVisible();
+  await expect.element(screen.getByLabelText("GitHub token")).toHaveValue("");
+  expect(JSON.stringify([localStorage, sessionStorage])).not.toContain("example-credential");
+  expect(state.navigate).not.toHaveBeenCalled();
+  expect(state.detailReads).toHaveLength(0);
 });
