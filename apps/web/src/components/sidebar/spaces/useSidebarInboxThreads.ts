@@ -26,7 +26,7 @@ export function useSidebarInboxThreads(input: {
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly isSearching: boolean;
   readonly routeThreadKey: string | null;
-  readonly spaceReveal: Pick<SpaceRouteReveal, "includes">;
+  readonly spaceReveal: Pick<SpaceRouteReveal, "includes" | "revealOpenThread">;
 }): SidebarInboxHiding | null {
   const mode = useSidebarSpacesStore((state) => state.automationFilter);
   const includeAgentLaunched = useSidebarSpacesStore((state) => state.hideAgentLaunched);
@@ -61,7 +61,8 @@ export function useSidebarInboxThreads(input: {
   const counted = new Set(hiddenAutomation);
   for (const thread of input.threads) {
     const key = threadKey(thread);
-    if (!input.isSearching && key === input.routeThreadKey) continue;
+    if (input.spaceReveal.revealOpenThread && !input.isSearching && key === input.routeThreadKey)
+      continue;
     if (!includes(thread)) {
       counted.delete(key);
       hiddenKeys.add(key);

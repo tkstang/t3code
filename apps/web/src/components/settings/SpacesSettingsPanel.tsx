@@ -114,6 +114,17 @@ function SpacesEditor({
               Add Space
             </Button>
           </form>
+          {!store.spaces.some((space) => space.rest) && (
+            <div className="flex flex-wrap items-center gap-2 px-1 py-2">
+              <Button variant="outline" size="sm" onClick={() => setSelected(store.addUnspaced())}>
+                <PlusIcon />
+                Add Unspaced
+              </Button>
+              <span className="text-xs text-muted-foreground">
+                Automatically lists threads outside all your other Spaces.
+              </span>
+            </div>
+          )}
         </div>
       </SettingsSection>
       {active && <SpaceEditor key={active.id} id={active.id} projects={projects} groups={groups} />}
@@ -180,7 +191,7 @@ function SpaceEditor({
       title="Edit Space"
       description={
         space.rest
-          ? "Includes projects and groups left out of your other Spaces. Membership updates automatically."
+          ? "Lists threads whose project and group are both outside your other Spaces. Membership updates automatically."
           : "Choose whole projects or individual thread groups. New threads in either appear automatically."
       }
     >
