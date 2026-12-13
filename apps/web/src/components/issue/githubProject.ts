@@ -6,8 +6,8 @@ type View = {
   name: string;
   filter: string | null;
   layout: string;
-  groupByFields: { nodes: { dataType: string }[] };
-  sortByFields: { nodes: { direction: string; field: { name: string } }[] };
+  groupByFields: { nodes: { dataType: string }[] } | null;
+  sortByFields: { nodes: { direction: string; field: { name: string } }[] } | null;
 };
 type DateField = { date?: string; issueFieldValue?: { value?: string } | null } | null;
 type Item = {
@@ -68,9 +68,10 @@ fragment DateValue on ProjectV2ItemFieldValue {
 }`;
 
 const denied =
-  "GitHub couldn’t access this personal project. Check the owner, project number and token permissions.";
+  "GitHub denied access to this project or one of its repositories. Check the owner, project number, token scopes and organization SSO authorization.";
 export class ProjectReadError extends Schema.TaggedError<ProjectReadError>()("ProjectReadError", {
   message: Schema.String,
+  disconnect: Schema.optional(Schema.Boolean),
 }) {}
 
 export function connectProject(url: string, token: string) {
@@ -103,27 +104,46 @@ export function connectProject(url: string, token: string) {
       referrerPolicy: "no-referrer",
       signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]),
     });
+    const accessError = () => new ProjectReadError({ message: denied, disconnect: true });
+    if (response.status === 401 || response.status === 404) throw accessError();
+    const result = (await response.json().catch(() => null)) as {
+      data?: Viewer<T>;
+      errors?: { type?: string; message?: string }[];
+      message?: string;
+    } | null;
+    const errors = result?.errors ?? [];
+    const viewer = result?.data?.viewer;
+    // Never keep an account or project change alive through a retry, even on partial data.
+    if (
+      (viewer && viewer.login.toLowerCase() !== owner) ||
+      (projectId && viewer?.projectV2 && viewer.projectV2.id !== projectId)
+    )
+      throw accessError();
+    const limited = (message?: string) => /rate limit|abuse detection/i.test(message ?? "");
     if (
       response.status === 429 ||
-      (response.headers.get("x-ratelimit-remaining") === "0" && !response.ok)
+      ((!response.ok || errors.length > 0) &&
+        (response.headers.has("retry-after") ||
+          response.headers.get("x-ratelimit-remaining") === "0" ||
+          limited(result?.message) ||
+          errors.some((e) => e.type === "RATE_LIMITED" || limited(e.message))))
     ) {
-      throw new ProjectReadError({ message: "GitHub rate limit reached. Try again later." });
+      throw new ProjectReadError({ message: "GitHub rate limit reached. Wait before retrying." });
     }
-    if ([401, 403, 404].includes(response.status)) throw new ProjectReadError({ message: denied });
-    if (!response.ok)
-      throw new ProjectReadError({ message: "GitHub is unavailable. Try again later." });
-    const result = (await response.json()) as { data?: Viewer<T>; errors?: { type?: string }[] };
-    if (result.errors?.some((error) => error.type === "RATE_LIMITED")) {
-      throw new ProjectReadError({ message: "GitHub rate limit reached. Try again later." });
-    }
-    const viewer = result.data?.viewer;
+    // Reject the entire response on denied fields rather than presenting a partial private view as complete.
     if (
-      result.errors?.length ||
-      !viewer?.projectV2 ||
-      viewer.login.toLowerCase() !== owner ||
-      (projectId && viewer.projectV2.id !== projectId)
+      response.status === 403 ||
+      errors.some((e) =>
+        ["FORBIDDEN", "NOT_FOUND", "UNAUTHORIZED", "INSUFFICIENT_SCOPES"].includes(e.type ?? ""),
+      )
     )
-      throw new ProjectReadError({ message: denied });
+      throw accessError();
+    if (!response.ok || !result || errors.length) {
+      throw new ProjectReadError({
+        message: "GitHub couldn’t finish this request. Try again later.",
+      });
+    }
+    if (!viewer?.projectV2) throw accessError();
     signal.throwIfAborted();
     projectId = viewer.projectV2.id;
     return viewer.projectV2;
@@ -195,8 +215,8 @@ export function connectProject(url: string, token: string) {
           });
       }
     }
-    const groups = view?.groupByFields.nodes ?? [];
-    const sorts = view?.sortByFields.nodes ?? [];
+    const groups = view?.groupByFields?.nodes ?? [];
+    const sorts = view?.sortByFields?.nodes ?? [];
     const byRepo = groups[0]?.dataType === "REPOSITORY";
     const sort = sorts[0];
     const byTarget = sort?.field.name === "Target date";
@@ -213,7 +233,10 @@ export function connectProject(url: string, token: string) {
       truncated: after !== null,
       byRepo,
       byTarget,
-      otherOrdering: groups.length > Number(byRepo) || sorts.length > Number(byTarget),
+      otherOrdering:
+        view?.layout === "BOARD_LAYOUT" ||
+        groups.length > Number(byRepo) ||
+        sorts.length > Number(byTarget),
     };
   };
 }

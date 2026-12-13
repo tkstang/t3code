@@ -291,12 +291,18 @@ it("keeps project reads separate from tracker state and forgets access on exit",
       }),
     )
     .mockResolvedValueOnce(project({ views }))
+    .mockResolvedValueOnce(new Response(null, { status: 403, headers: { "retry-after": "60" } }))
+    .mockResolvedValueOnce(project({ views }))
     .mockResolvedValueOnce(project({ items: { nodes: [], pageInfo: { hasNextPage: false } } }))
     .mockResolvedValueOnce(new Response(null, { status: 403 }));
   const open = screen.getByRole("button", { name: "GitHub Project" });
   await open.click();
-  await screen.getByLabelText("Project URL").fill(url);
   await screen.getByLabelText("GitHub token").fill("example-credential");
+  await screen.getByLabelText("Project URL").fill("https://github.com/example");
+  await screen.getByRole("button", { name: "Connect project" }).click();
+  await expect.element(screen.getByText(/Enter a personal GitHub project/)).toBeVisible();
+  await expect.element(screen.getByLabelText("GitHub token")).toHaveValue("example-credential");
+  await screen.getByLabelText("Project URL").fill(url);
   await screen.getByRole("button", { name: "Connect project" }).click();
   await expect.element(screen.getByRole("heading", { name: "example/library" })).toBeVisible();
   await screen.getByText("Project issue").click();
@@ -306,11 +312,14 @@ it("keeps project reads separate from tracker state and forgets access on exit",
     .toHaveAttribute("href", "https://github.com/example/library/issues/7");
   await screen.getByRole("combobox", { name: "Project view" }).click();
   await page.getByRole("option", { name: "Waiting" }).click();
+  await expect.element(screen.getByText(/rate limit reached/)).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Disconnect" })).toBeVisible();
+  await screen.getByRole("button", { name: "Retry" }).click();
   await expect.element(screen.getByText("No issues match this view.")).toBeVisible();
   await expect
     .element(screen.getByRole("link", { name: "Open view on GitHub" }))
     .toHaveAttribute("href", url + "/views/6");
-  expect(JSON.parse(String(api.mock.calls[3]?.[1]?.body)).variables.filter).toBe("label:waiting");
+  expect(JSON.parse(String(api.mock.calls[5]?.[1]?.body)).variables.filter).toBe("label:waiting");
   await screen.getByRole("button", { name: "Issue list" }).click();
   await expect.element(screen.getByText("Original issue")).toBeVisible();
   await open.click();

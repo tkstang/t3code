@@ -582,6 +582,8 @@ export function IssuesPage() {
 
   const [showProject, setShowProject] = useState(false);
   const canShowProject = !search.host || search.host.toLowerCase() === "github.com";
+  // History can switch tracker without going through the list controls.
+  if (!canShowProject && showProject) setShowProject(false);
   const projectOpen = canShowProject && showProject;
   const listBody: ReactNode = projectOpen ? (
     <GitHubProjectViews onExit={() => setShowProject(false)} />

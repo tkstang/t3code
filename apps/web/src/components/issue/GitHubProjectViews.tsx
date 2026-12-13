@@ -56,6 +56,7 @@ export function GitHubProjectViews({ onExit }: { onExit: () => void }) {
   const reader = useRef<ReturnType<typeof connectProject> | null>(null);
   const request = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
+  const [retry, setRetry] = useState<{ selected: number | undefined } | null>(null);
   const [error, setError] = useState("");
   const [result, setResult] = useState<ProjectResults | null>(null);
 
@@ -73,21 +74,23 @@ export function GitHubProjectViews({ onExit }: { onExit: () => void }) {
     const controller = new AbortController();
     request.current = controller;
     setBusy(true);
+    setRetry(null);
     setError("");
     setResult(null);
     try {
       if (!reader.current) {
         const token = password.current?.value ?? "";
-        if (password.current) password.current.value = "";
         const entered = url.current?.value.trim() ?? "";
         reader.current = connectProject(entered, token);
+        if (password.current) password.current.value = "";
         setProjectUrl(entered);
       }
       const next = await reader.current(controller.signal, selected);
       if (!controller.signal.aborted) setResult(next);
     } catch (cause) {
       if (controller.signal.aborted) return;
-      reader.current = null;
+      if (isProjectError(cause) && cause.disconnect) reader.current = null;
+      if (reader.current) setRetry({ selected });
       setError(
         isProjectError(cause)
           ? cause.message
@@ -107,15 +110,19 @@ export function GitHubProjectViews({ onExit }: { onExit: () => void }) {
         <h2 className="min-w-0 truncate text-sm font-semibold">
           {result?.title ?? "GitHub Project"}
         </h2>
-        {result && (
+        {(result || retry) && (
           <>
-            <span className="text-xs text-muted-foreground">@{result.owner} · Read only</span>
+            {result && (
+              <span className="text-xs text-muted-foreground">@{result.owner} · Read only</span>
+            )}
             <Button
               variant="ghost-muted"
               className="sm:ml-auto"
               size="sm"
               onClick={() => {
                 reader.current = null;
+                setRetry(null);
+                setError("");
                 setProjectUrl("");
                 setResult(null);
               }}
@@ -129,13 +136,24 @@ export function GitHubProjectViews({ onExit }: { onExit: () => void }) {
         <p role="status" className="text-sm text-muted-foreground">
           Reading GitHub project…
         </p>
+      ) : retry ? (
+        <div className="flex flex-wrap items-center gap-3 text-sm">
+          <p role="alert">{error}</p>
+          <Button variant="outline" onClick={() => void load(retry.selected)}>
+            Retry
+          </Button>
+        </div>
       ) : !result ? (
         <div className="flex max-w-lg flex-col gap-3 rounded-xl border p-5 text-sm">
           <h3 className="font-medium">Explore saved views across repositories</h3>
           <p className="text-xs leading-relaxed text-muted-foreground">
-            Connect your own GitHub.com user project separately from T3 trackers. Use a short-lived
-            token with read access to the project and its issues. It goes only to GitHub and is
-            forgotten when you leave this view.
+            For your own GitHub.com project, use a short-lived classic personal access token with{" "}
+            <code>read:project</code>. Fine-grained tokens don’t support user-owned projects.
+          </p>
+          <p className="text-xs leading-relaxed">
+            Private issues also require <code>repo</code>, which grants broad read and write access
+            to repositories. This view only reads data. It sends the token directly to GitHub and
+            forgets it when you disconnect or leave Project views.
           </p>
           {error && (
             <p role="alert" className="text-sm text-destructive">
@@ -231,7 +249,7 @@ export function GitHubProjectViews({ onExit }: { onExit: () => void }) {
                 {result.byRepo && <span>Grouped by repository</span>}
                 {result.byTarget && (
                   <span>
-                    Target date {view.sortByFields.nodes[0]?.direction === "DESC" ? "↓" : "↑"}
+                    Target date {view.sortByFields?.nodes[0]?.direction === "DESC" ? "↓" : "↑"}
                   </span>
                 )}
                 {view.layout === "ROADMAP_LAYOUT" && (
