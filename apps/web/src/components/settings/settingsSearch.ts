@@ -143,6 +143,8 @@ type SettingsNavGroup = {
   readonly paths: ReadonlyArray<SettingsPath>;
 };
 
+const CUSTOM_T3_LABEL = "Custom T3";
+
 /** Sidebar order. A group with a hidden heading is set apart on screen by space alone. */
 const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
   {
@@ -151,13 +153,16 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
     paths: [
       "/settings/general",
       "/settings/appearance",
-      "/settings/spaces",
       "/settings/chat",
       "/settings/diffs",
       "/settings/keybindings",
       "/settings/voice",
       "/settings/snap-shot",
     ],
+  },
+  {
+    heading: CUSTOM_T3_LABEL,
+    paths: ["/settings/spaces"],
   },
   {
     heading: msg("Agents"),
@@ -378,7 +383,7 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "spaces",
     title: msg("Spaces"),
     to: "/settings/spaces",
-    searchTerms: [msg("sidebar order projects thread groups")],
+    searchTerms: [msg("sidebar order projects thread groups"), CUSTOM_T3_LABEL, "Unspaced"],
   },
   {
     id: "color-scheme",

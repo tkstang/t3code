@@ -66,14 +66,22 @@ export function useSpaceSwitchGestures(input: {
   const onPick = useStableCallback(input.onPick);
   const { containerRef, swipeEnabled } = input;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a passive wheel listener on the sidebar DOM node while swipes are on
+  // The fixed header (including the Space pills) is a sibling of the scrollable thread list.
+  // Mark their shared root so the window's capture-phase history listener yields from the start.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scopes wheel and desktop gesture listeners to the mounted sidebar
   useEffect(() => {
-    const container = containerRef.current;
+    const content = containerRef.current;
+    const container = content?.closest<HTMLElement>("[data-app-sidebar]") ?? content;
     if (!container || !swipeEnabled) return;
+    container.setAttribute("data-space-swipes", "");
     let tracker: SwipeTracker = INITIAL_SWIPE_TRACKER;
+    const unsubscribe = window.desktopBridge?.onTrackpadScrollEnd?.(() => {
+      tracker = INITIAL_SWIPE_TRACKER;
+    });
     const onWheel = (event: WheelEvent) => {
       // Pinch zoom arrives as ctrl+wheel; shift+wheel is a mouse's sideways scroll.
       if (event.ctrlKey || event.shiftKey || event.deltaMode !== WheelEvent.DOM_DELTA_PIXEL) return;
+      if (event.deltaX === 0 && event.deltaY === 0) return;
       if (insideHorizontalScroller(event.target, container)) return;
       const result = trackSwipe(tracker, {
         deltaX: event.deltaX,
@@ -84,7 +92,11 @@ export function useSpaceSwitchGestures(input: {
       if (result.move !== 0) onStep(result.move);
     };
     container.addEventListener("wheel", onWheel, { passive: true });
-    return () => container.removeEventListener("wheel", onWheel);
+    return () => {
+      unsubscribe?.();
+      container.removeAttribute("data-space-swipes");
+      container.removeEventListener("wheel", onWheel);
+    };
   }, [containerRef, swipeEnabled, onStep]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a window keydown listener for the Space shortcuts while mounted
