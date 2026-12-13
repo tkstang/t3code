@@ -1,8 +1,21 @@
 /* oxlint-disable t3code/no-untranslated-copy -- personal English-only customization; translating would add keys to all 11 locale catalogs, a rebase conflict on every nightly */
+import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { useNavigate } from "@tanstack/react-router";
 import { BotIcon, EllipsisIcon } from "lucide-react";
-import { useEffect, useState, type RefObject } from "react";
+import { useEffect, useState, type MouseEvent, type RefObject } from "react";
 
+import { contextMenuSourceOf, openContextMenuFromKeyboard } from "~/contextMenuSource";
+import { readLocalApi } from "~/localApi";
+import { Button } from "../../ui/button";
+import {
+  Dialog,
+  DialogPopup,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+  DialogClose,
+} from "../../ui/dialog";
+import { Input } from "../../ui/input";
 import type { SidebarProjectSnapshot } from "~/sidebarProjectGrouping";
 import { cn } from "~/lib/utils";
 import { useUiStateStore } from "~/uiStateStore";
@@ -47,7 +60,8 @@ export function SidebarSpaceBar(props: {
 }) {
   const navigate = useNavigate();
   const store = useSidebarSpacesStore();
-  const [naming, setNaming] = useState<{ rest: boolean } | null>(null);
+  const [naming, setNaming] = useState(false);
+  const [rename, setRename] = useState<{ id: string; name: string } | null>(null);
   const [draftName, setDraftName] = useState("");
   const persistedScopeKeys = useUiStateStore((ui) => ui.sidebarProjectScopeKeys);
   const setPersistedScopeKeys = useUiStateStore((ui) => ui.setSidebarProjectScopeKeys);
@@ -100,11 +114,43 @@ export function SidebarSpaceBar(props: {
   });
 
   const commitName = () => {
-    if (naming === null) return;
-    const id = store.addSpace(draftName, props.projectScopeKeys, naming.rest);
-    setNaming(null);
+    if (!naming) return;
+    const id = store.addSpace(draftName, props.projectScopeKeys);
+    setNaming(false);
     setDraftName("");
     if (id !== null) selectSpace(id);
+  };
+
+  const openSpaceMenu = async (event: MouseEvent<HTMLButtonElement>, id: string) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const api = readLocalApi();
+    if (!api) return;
+    const index = store.spaces.findIndex((space) => space.id === id);
+    const clicked = await settlePromise(() =>
+      api.contextMenu.show(
+        [
+          ...(index < 0
+            ? []
+            : [
+                { id: "rename", label: "Rename Space…" },
+                { id: "left", label: "Move left", disabled: index === 0 },
+                { id: "right", label: "Move right", disabled: index === store.spaces.length - 1 },
+              ]),
+          { id: "manage", label: "Manage Spaces…", separatorBefore: index >= 0 },
+        ],
+        { x: event.clientX, y: event.clientY },
+        contextMenuSourceOf(event),
+      ),
+    );
+    if (clicked._tag === "Failure") return;
+    const action = clicked.value;
+    if (action === "manage") return void navigate({ to: "/settings/spaces" });
+    // A native menu can outlive an edit in another window.
+    const current = useSidebarSpacesStore.getState().spaces.find((space) => space.id === id);
+    if (!current) return;
+    if (action === "rename") setRename({ id, name: current.name });
+    if (action === "left" || action === "right") store.moveSpace(id, action === "left" ? -1 : 1);
   };
 
   const pill = (id: string, label: string) => (
@@ -113,8 +159,10 @@ export function SidebarSpaceBar(props: {
       type="button"
       aria-pressed={activeId === id}
       onClick={() => selectSpace(id)}
+      onContextMenu={(event) => void openSpaceMenu(event, id)}
+      onKeyDown={openContextMenuFromKeyboard}
       className={cn(
-        "h-6 shrink-0 cursor-pointer rounded-md px-2 text-xs font-medium transition-colors",
+        "h-6 max-w-full shrink-0 cursor-pointer truncate rounded-md px-2 text-xs font-medium transition-colors",
         activeId === id
           ? "bg-sidebar-row-active text-sidebar-foreground"
           : "text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
@@ -126,7 +174,7 @@ export function SidebarSpaceBar(props: {
 
   return (
     <div className="flex items-center gap-1 px-1 pt-1" data-custom="sidebar-space-bar">
-      <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-hidden">
+      <div className="flex max-h-20 min-w-0 flex-1 flex-wrap items-center gap-0.5 overflow-x-hidden overflow-y-auto">
         {pill(ALL_SPACE_ID, `All`)}
         {store.spaces.map((space) => pill(space.id, space.name))}
         {activeId === null ? (
@@ -135,17 +183,17 @@ export function SidebarSpaceBar(props: {
         {activeSpaceIsEmpty ? (
           <span className="shrink-0 px-1 text-2xs text-sidebar-muted-foreground">{`No projects`}</span>
         ) : null}
-        {naming !== null ? (
+        {naming ? (
           <input
             autoFocus
             value={draftName}
-            placeholder={naming.rest ? `Everything else` : `Space name`}
+            placeholder="Space name"
             aria-label={`New Space name`}
             onChange={(event) => setDraftName(event.currentTarget.value)}
             onBlur={commitName}
             onKeyDown={(event) => {
               if (event.key === "Enter") commitName();
-              if (event.key === "Escape") setNaming(null);
+              if (event.key === "Escape") setNaming(false);
             }}
             className="h-6 w-24 min-w-0 rounded-md border border-sidebar-border bg-transparent px-1.5 text-xs outline-none"
           />
@@ -176,6 +224,46 @@ export function SidebarSpaceBar(props: {
             : null}
         </button>
       ) : null}
+      {rename && (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setRename(null);
+          }}
+        >
+          <DialogPopup className="max-w-sm">
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (!rename.name.trim()) return;
+                store.renameSpace(rename.id, rename.name);
+                setRename(null);
+              }}
+            >
+              <DialogHeader>
+                <DialogTitle>Rename Space</DialogTitle>
+              </DialogHeader>
+              <div className="px-6 pb-6">
+                <Input
+                  autoFocus
+                  aria-label="Space name"
+                  value={rename.name}
+                  onFocus={(event) => event.currentTarget.select()}
+                  onChange={(event) => setRename({ ...rename, name: event.currentTarget.value })}
+                />
+              </div>
+              <DialogFooter>
+                <DialogClose render={<Button type="button" variant="outline" />}>
+                  Cancel
+                </DialogClose>
+                <Button type="submit" disabled={!rename.name.trim()}>
+                  Save
+                </Button>
+              </DialogFooter>
+            </form>
+          </DialogPopup>
+        </Dialog>
+      )}
       <Menu>
         <MenuTrigger
           // A plain button: Button's coarse-pointer hit area would cover the header's New thread.
@@ -194,7 +282,7 @@ export function SidebarSpaceBar(props: {
             <>
               <MenuGroup>
                 <MenuGroupLabel>{`Switch Space`}</MenuGroupLabel>
-                {/* Pills that overflow the bar stay reachable here. */}
+                {/* The menu also shows full names for truncated pills. */}
                 <MenuRadioGroup value={activeId ?? ""} onValueChange={(id) => selectSpace(id)}>
                   <MenuRadioItem value={ALL_SPACE_ID}>{`All`}</MenuRadioItem>
                   {store.spaces.map((space) => (
@@ -214,13 +302,15 @@ export function SidebarSpaceBar(props: {
             </MenuItem>
             <MenuItem
               disabled={props.projectScopeKeys.length === 0}
-              onClick={() => setNaming({ rest: false })}
+              onClick={() => setNaming(true)}
             >
               <MenuItemLabel>{`Save project filter as Space…`}</MenuItemLabel>
             </MenuItem>
-            <MenuItem onClick={() => setNaming({ rest: true })}>
-              <MenuItemLabel>{`Add "everything else" Space…`}</MenuItemLabel>
-            </MenuItem>
+            {!store.spaces.some((space) => space.rest) && (
+              <MenuItem onClick={() => selectSpace(store.addUnspaced())}>
+                <MenuItemLabel>Add Unspaced</MenuItemLabel>
+              </MenuItem>
+            )}
             {activeSpace !== null ? (
               <>
                 <MenuItem onClick={() => store.moveSpace(activeSpace.id, -1)}>

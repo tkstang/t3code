@@ -146,7 +146,12 @@ export function HistorySwipeNavigation() {
       }
       if (gesture === null) {
         gesture =
-          event.ctrlKey || event.deltaMode !== WheelEvent.DOM_DELTA_PIXEL
+          event.ctrlKey ||
+          event.deltaMode !== WheelEvent.DOM_DELTA_PIXEL ||
+          // A swipe starting in Spaces stays there, even at the first or last Space.
+          event
+            .composedPath()
+            .some((node) => node instanceof Element && node.hasAttribute("data-space-swipes"))
             ? { kind: "ignored" }
             : { kind: "pending", path: event.composedPath(), y: event.clientY, sumX: 0, sumY: 0 };
       }

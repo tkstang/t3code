@@ -49,9 +49,9 @@ interface SidebarSpacesStore extends SidebarSpacesState {
   addSpace: (
     name: string,
     projectKeys: ReadonlyArray<string>,
-    rest?: boolean,
     groupIds?: readonly string[],
   ) => string | null;
+  addUnspaced: () => string;
   toggleMember: (id: string, field: "groupIds" | "projectKeys", key: string) => void;
   updateSpaceKeys: (id: string, projectKeys: ReadonlyArray<string>) => void;
   renameSpace: (id: string, name: string) => void;
@@ -66,18 +66,29 @@ interface SidebarSpacesStore extends SidebarSpacesState {
 
 export const useSidebarSpacesStore = create<SidebarSpacesStore>((set, get) => ({
   ...read(),
-  addSpace: (name, projectKeys, rest, groupIds) => {
+  addSpace: (name, projectKeys, groupIds) => {
     const trimmed = name.trim();
     if (trimmed === "") return null;
     const id = makeSpaceId(trimmed, get().spaces);
     const space: SidebarSpace = {
       id,
       name: trimmed,
-      projectKeys: rest ? [] : [...projectKeys],
-      ...(groupIds?.length && !rest ? { groupIds } : {}),
-      ...(rest ? { rest: true } : {}),
+      projectKeys: [...projectKeys],
+      ...(groupIds?.length ? { groupIds } : {}),
     };
     set((state) => ({ spaces: [...state.spaces, space] }));
+    return id;
+  },
+  addUnspaced: () => {
+    const { spaces } = get();
+    // Keep an existing "everything else" Space, including its name and position.
+    const existing = spaces.find((space) => space.rest);
+    if (existing) return existing.id;
+    const names = new Set(spaces.map((space) => space.name.toLowerCase()));
+    let name = "Unspaced";
+    for (let n = 2; names.has(name.toLowerCase()); n++) name = `Unspaced ${n}`;
+    const id = makeSpaceId(name, spaces);
+    set({ spaces: [{ id, name, projectKeys: [], rest: true }, ...spaces] });
     return id;
   },
   toggleMember: (id, field, key) =>
