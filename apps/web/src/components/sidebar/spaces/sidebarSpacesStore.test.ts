@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { useUiStateStore } from "~/uiStateStore";
 import { DEFAULT_SIDEBAR_SPACES_STATE } from "./sidebarSpaces.logic";
+import { threadSpaceActions } from "./SpaceMembershipMenu";
 import { useSidebarSpacesStore } from "./sidebarSpacesStore";
 import { narrowingAfterStoredChange, type SpaceNarrowing } from "./spaceNarrowing.logic";
 
@@ -88,5 +89,35 @@ describe("Space narrowing in the store", () => {
         selection: { spaceId: "personal", appliedKeys: ["vault"] },
       }),
     ).toEqual({ ...narrowed, projectKeys: [] });
+  });
+});
+
+// custom: tkstang/space-threads
+describe("the thread row's Add to Space menu", () => {
+  it("checks the Spaces that list the thread, on any machine, and toggles one", () => {
+    useSidebarSpacesStore.setState({
+      spaces: [
+        { ...personal, threadKeys: ["env-1:t-1"] },
+        work,
+        { id: "rest", name: "Unspaced", projectKeys: [], rest: true },
+      ],
+    });
+    const actions = threadSpaceActions("env-2:t-1");
+    expect(actions.item?.children?.map(({ id, checked }) => [id, checked])).toEqual([
+      ["thread-space:personal", true],
+      ["thread-space:work", false],
+    ]);
+    expect(actions.handle("thread-space:work")).toBe(true);
+    expect(store().spaces[1]?.threadKeys).toEqual(["env-2:t-1"]);
+    expect(actions.handle("thread-space:personal")).toBe(true);
+    expect(store().spaces[0]?.threadKeys).toEqual([]);
+    expect(actions.handle("hide-thread")).toBe(false);
+  });
+
+  it("is left out when there is no Space to add to", () => {
+    useSidebarSpacesStore.setState({
+      spaces: [{ id: "rest", name: "Unspaced", projectKeys: [], rest: true }],
+    });
+    expect(threadSpaceActions("env-1:t-1").item).toBeNull();
   });
 });
