@@ -62,6 +62,21 @@ export function useOlderSettledShelf(input: {
   const frontier = settledShelfFrontier([...shelf.values()]);
   const loaded = shelfScopes.filter(({ pages }) => pages > 0);
   return {
+    // No server-side group counts. Let the user request one frontier at a time
+    // instead of reading an entire history looking for a sparse group.
+    hasOlder:
+      frontier !== null ||
+      loaded.some(({ scope }) => pagesOf(scope.environmentId)?.status === "failed"),
+    loadNext: () =>
+      setRequested({
+        scopeKey,
+        pages: wantedOlderSettledPages({
+          requested: pages,
+          environments: shelf,
+          listedCount: 0,
+          visibleCount: 1,
+        }),
+      }),
     environments: shelf,
     visibleCount: input.expanded ? input.visibleCount : 0,
     pages,
