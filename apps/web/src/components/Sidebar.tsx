@@ -4128,9 +4128,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             {/* custom: global attention counts (tkstang/sidebar-attention) */}
             <SidebarStatusStrip
               workingCount={
-                everySpace.workingThreads.filter(
-                  (thread) => !sidebarFilters.filteredKeys.has(threadShellKey(thread)),
-                ).length
+                // The open thread lists whatever the filters say, so it counts here too.
+                everySpace.workingThreads.filter((thread) => {
+                  const key = threadShellKey(thread);
+                  return key === routeRowThreadKey || !sidebarFilters.filteredKeys.has(key);
+                }).length
               }
               needsInputCount={everySpace.needsInputThreads.length}
             />
