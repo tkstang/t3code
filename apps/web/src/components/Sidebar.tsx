@@ -1536,7 +1536,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       // custom: hide the project, or a rule for projects like it (tkstang/sidebar-attention)
       const hideActions = projectHideActions(group, () => {
         if (isMobile) setOpenMobile(false);
-        void router.navigate({ to: "/settings/spaces", hash: "hidden-threads" });
+        void router.navigate({ to: "/settings/sidebar", hash: "hidden-threads" });
       });
       void (async () => {
         const clicked = await settlePromise(() =>
