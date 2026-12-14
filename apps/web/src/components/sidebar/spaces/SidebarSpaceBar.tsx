@@ -49,6 +49,7 @@ import {
   stepSpace,
 } from "./sidebarSpaces.logic";
 import { useSidebarSpacesStore } from "./sidebarSpacesStore";
+import { resolveSpaceNarrowing } from "./spaceNarrowing.logic";
 import { useSpaceSwitchGestures } from "./useSpaceSwitchGestures";
 
 /**
@@ -105,6 +106,11 @@ export function SidebarSpaceBar(props: {
   const held = resolveHeldSelection(store, persistedScopeKeys);
   const activeSpaceIsEmpty =
     held !== null && !held.space.groupIds?.length && isEmptySpaceScope(held.appliedKeys);
+  // The held Space's pill marks a narrowing made from the header dropdown.
+  const narrowedSpaceId =
+    held !== null && resolveSpaceNarrowing(held.space, store.narrowing) !== null
+      ? held.space.id
+      : null;
 
   // A held Space follows its projects as hosts connect and projects are added or claimed.
   const syncKeys = planSpaceSync(store, persistedScopeKeys, pickableKeys);
@@ -120,6 +126,8 @@ export function SidebarSpaceBar(props: {
   }, [syncKey, setPersistedScopeKeys]);
 
   const selectSpace = (id: string): boolean => {
+    // Picking any pill, the held one included, lists the whole Space again.
+    if (id !== AUTOMATIONS_SPACE_ID || store.automationsSpaceEnabled) store.setNarrowing(null);
     if (id === ALL_SPACE_ID) {
       store.setSelection(null);
       props.onSetProjectScopeKeys([]);
@@ -234,6 +242,14 @@ export function SidebarSpaceBar(props: {
       >
         {icon}
         <span className={iconOnly ? "sr-only" : "min-w-0 truncate"}>{label}</span>
+        {narrowedSpaceId === id ? (
+          <span
+            data-custom="sidebar-space-narrowed"
+            className="size-1.5 shrink-0 rounded-full bg-current opacity-60"
+          >
+            <span className="sr-only">{`, narrowed`}</span>
+          </span>
+        ) : null}
         {needsInput > 0 ? (
           <span
             data-custom="sidebar-space-needs-input"

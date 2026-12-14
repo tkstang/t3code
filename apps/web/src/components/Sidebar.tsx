@@ -280,7 +280,6 @@ import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { restoreFocusOnThreadReenter } from "../lib/terminalFocus";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
-import { SidebarProjectScopeMenu } from "./sidebar/SidebarProjectScopeMenu";
 // custom: Spaces + automation filter (tkstang/spaces-poc)
 import { projectSpaceActions } from "./sidebar/spaces/SpaceMembershipMenu";
 import { projectHideActions, threadHideActions } from "./sidebar/spaces/hideMenuActions";
@@ -292,6 +291,9 @@ import {
   type SidebarInboxHiding,
 } from "./sidebar/spaces/useSidebarInboxThreads";
 import { useSpaceRouteReveal } from "./sidebar/spaces/useSpaceRouteReveal";
+// custom: the split header dropdown narrows a held Space (tkstang/space-dropdown)
+import { SpaceProjectScopeMenu } from "./sidebar/spaces/SpaceProjectScopeMenu";
+import { useListedScopeKeys } from "./sidebar/spaces/useListedScopeKeys";
 import { resolveEnvironmentNickname } from "./sidebar/spaces/sidebarSpaces.logic";
 import { useSidebarSpacesStore } from "./sidebar/spaces/sidebarSpacesStore";
 import {
@@ -1366,13 +1368,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // loaded. The stored keys are left alone, so the scope returns with its project.
   // An archived project's scope reads as all projects, matching the menu.
   const scopeGroups = pickableProjectGroups(projectGroups);
+  const listedProjectScopeKeys = useListedScopeKeys(persistedProjectScopeKeys);
   const {
     projectScopeKeys: chosenProjectScopeKeys,
     projectGroups: chosenProjectGroups,
     scopedProjectKeys: chosenScopeProjectKeys,
   } = resolveSidebarProjectScope({
     groups: projectGroups,
-    keys: persistedProjectScopeKeys,
+    // custom: a Space narrowed from the header dropdown lists its narrowed members (tkstang/space-dropdown)
+    keys: listedProjectScopeKeys,
     settings: projectGroupingSettings,
     canClearMissingScope: allProjectSnapshotsReady && allProjectConfigsReady,
   });
@@ -3958,7 +3962,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             <SidebarThreadHeader
               hasProjects={projectGroups.length > 0}
               projectScope={
-                <SidebarProjectScopeMenu
+                // custom: split inside a held Space, upstream's menu elsewhere (tkstang/space-dropdown)
+                <SpaceProjectScopeMenu
+                  threads={threads}
                   scopeGroups={scopeGroups}
                   scopedProjectGroups={scopedProjectGroups}
                   projectScopeKeys={projectScopeKeys}

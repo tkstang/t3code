@@ -13,6 +13,7 @@ import {
   type SidebarSpaceSelection,
   type SidebarSpacesState,
 } from "./sidebarSpaces.logic";
+import { pruneSpaceNarrowing, type SpaceNarrowing } from "./spaceNarrowing.logic";
 
 /**
  * Device-local, like the project filter it builds on (`t3code:ui-state:v1`). Kept in its own
@@ -85,6 +86,12 @@ interface SidebarSpacesStore extends SidebarSpacesState {
   setFocusedRuleId: (id: string | null) => void;
   /** A blank nickname removes the entry, so the sidebar shows the real name again. */
   setEnvironmentNickname: (environmentId: string, nickname: string) => void;
+  /**
+   * Not persisted, and per window: the members of the held Space the sidebar is narrowed to from
+   * the split header dropdown. Picking a Space (even the same one) or leaving it clears it.
+   */
+  narrowing: SpaceNarrowing | null;
+  setNarrowing: (narrowing: SpaceNarrowing | null) => void;
 }
 
 export const useSidebarSpacesStore = create<SidebarSpacesStore>((set, get) => ({
@@ -115,22 +122,25 @@ export const useSidebarSpacesStore = create<SidebarSpacesStore>((set, get) => ({
     return id;
   },
   toggleMember: (id, field, key) =>
-    set((state) => ({
-      spaces: state.spaces.map((space) => {
+    set((state) => {
+      const spaces = state.spaces.map((space) => {
         if (space.id !== id || space.rest) return space;
         const keys = space[field] ?? [];
         return {
           ...space,
           [field]: keys.includes(key) ? keys.filter((k) => k !== key) : [...keys, key],
         };
-      }),
-    })),
+      });
+      // A member taken out of the Space leaves the narrowing too, so re-adding it doesn't narrow.
+      return { spaces, narrowing: pruneSpaceNarrowing(state.narrowing, spaces) };
+    }),
   updateSpaceKeys: (id, projectKeys) =>
-    set((state) => ({
-      spaces: state.spaces.map((space) =>
+    set((state) => {
+      const spaces = state.spaces.map((space) =>
         space.id === id ? { ...space, projectKeys: [...projectKeys] } : space,
-      ),
-    })),
+      );
+      return { spaces, narrowing: pruneSpaceNarrowing(state.narrowing, spaces) };
+    }),
   renameSpace: (id, name) =>
     set((state) => ({
       spaces: state.spaces.map((space) =>
@@ -145,9 +155,15 @@ export const useSidebarSpacesStore = create<SidebarSpacesStore>((set, get) => ({
     set((state) => ({
       spaces: state.spaces.filter((s) => s.id !== id),
       selection: state.selection?.spaceId === id ? null : state.selection,
+      narrowing: state.narrowing?.spaceId === id ? null : state.narrowing,
     }));
   },
-  setSelection: (selection) => set({ selection }),
+  // A sync of the held Space's keys keeps its narrowing; a different Space (or none) drops it.
+  setSelection: (selection) =>
+    set((state) => ({
+      selection,
+      narrowing: selection?.spaceId === state.narrowing?.spaceId ? state.narrowing : null,
+    })),
   moveSpace: (id, direction) =>
     set((state) => {
       const index = state.spaces.findIndex((space) => space.id === id);
@@ -206,6 +222,8 @@ export const useSidebarSpacesStore = create<SidebarSpacesStore>((set, get) => ({
     })),
   focusedRuleId: null,
   setFocusedRuleId: (focusedRuleId) => set({ focusedRuleId }),
+  narrowing: null,
+  setNarrowing: (narrowing) => set({ narrowing }),
   setEnvironmentNickname: (environmentId, nickname) =>
     set((state) => {
       const rest = Object.fromEntries(
@@ -223,6 +241,11 @@ useSidebarSpacesStore.subscribe((state) => write(state));
 if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
   // Another window (a pop-out) changed Spaces.
   window.addEventListener("storage", (event) => {
-    if (event.key === SIDEBAR_SPACES_STORAGE_KEY) useSidebarSpacesStore.setState(read());
+    if (event.key !== SIDEBAR_SPACES_STORAGE_KEY) return;
+    const next = read();
+    useSidebarSpacesStore.setState((state) => ({
+      ...next,
+      narrowing: pruneSpaceNarrowing(state.narrowing, next.spaces),
+    }));
   });
 }
