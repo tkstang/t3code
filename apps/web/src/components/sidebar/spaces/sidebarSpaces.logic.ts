@@ -499,6 +499,13 @@ export function spaceHasRowMembers(space: SidebarSpace): boolean {
   return !!space.groupIds?.length || !!space.threadKeys?.length;
 }
 
+/** The held Space lists nothing: no projects, groups or single threads ("No projects"). */
+export function isHeldSpaceEmpty(
+  held: { readonly space: SidebarSpace; readonly appliedKeys: ReadonlyArray<string> } | null,
+): boolean {
+  return held !== null && !spaceHasRowMembers(held.space) && isEmptySpaceScope(held.appliedKeys);
+}
+
 // The saved project filter contains only whole projects. Widening that filter to
 // a group's or a thread's project would also admit every unrelated thread in it.
 export function spaceMembership(
