@@ -3,6 +3,7 @@ import { useUiStateStore } from "~/uiStateStore";
 import { create } from "zustand";
 
 import {
+  AUTOMATIONS_SPACE_ID,
   DEFAULT_SIDEBAR_SPACES_STATE,
   makeSpaceId,
   resolveHeldSelection,
@@ -158,7 +159,15 @@ export const useSidebarSpacesStore = create<SidebarSpacesStore>((set, get) => ({
     }),
   setSwipeEnabled: (swipeEnabled) => set({ swipeEnabled }),
   setFilter: (filter, value) => set({ [filter]: value }),
-  setAutomationsSpaceEnabled: (automationsSpaceEnabled) => set({ automationsSpaceEnabled }),
+  setAutomationsSpaceEnabled: (automationsSpaceEnabled) =>
+    set((state) => ({
+      automationsSpaceEnabled,
+      // Switching the Space off also leaves it, so switching it back on does not reselect it.
+      selection:
+        !automationsSpaceEnabled && state.selection?.spaceId === AUTOMATIONS_SPACE_ID
+          ? null
+          : state.selection,
+    })),
   addHiddenRule: (rule) => {
     const id = randomUUID();
     set((state) => ({
