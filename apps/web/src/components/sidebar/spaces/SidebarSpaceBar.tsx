@@ -41,11 +41,10 @@ import {
   AUTOMATIONS_SPACE_ID,
   countSpaceNeedsInput,
   isEmptySpaceKey,
-  isEmptySpaceScope,
+  isHeldSpaceEmpty,
   planSpaceSync,
   resolveActiveSpaceId,
   resolveHeldSelection,
-  spaceHasRowMembers,
   spaceSelectionKeys,
   spaceOrder,
   stepSpace,
@@ -107,8 +106,7 @@ export function SidebarSpaceBar(props: {
   });
   const activeSpace = store.spaces.find((space) => space.id === activeId) ?? null;
   const held = resolveHeldSelection(store, persistedScopeKeys);
-  const activeSpaceIsEmpty =
-    held !== null && !spaceHasRowMembers(held.space) && isEmptySpaceScope(held.appliedKeys);
+  const activeSpaceIsEmpty = isHeldSpaceEmpty(held);
   // The held Space's pill marks a narrowing made from the header dropdown.
   const narrowedSpaceId =
     held !== null && resolveSpaceNarrowing(held.space, store.narrowing) !== null

@@ -10,6 +10,7 @@ import {
   countSpaceNeedsInput,
   escapeRegExp,
   INITIAL_SWIPE_TRACKER,
+  isHeldSpaceEmpty,
   makeSpaceId,
   planSpaceSync,
   resolveActiveSpaceId,
@@ -485,6 +486,16 @@ describe("threads listed directly in a Space", () => {
     });
     expect(scope.scopedProjectKeys).toEqual(new Set());
     expect(scope.folderGroups).toEqual([]);
+  });
+
+  it("a Space holding only threads is not the empty Space", () => {
+    const placeholder = spaceSelectionKeys(personalSpace, saved, []);
+    expect(isHeldSpaceEmpty({ space: personalSpace, appliedKeys: placeholder })).toBe(false);
+    const bare: SidebarSpace = { id: "bare", name: "Bare", projectKeys: [] };
+    expect(
+      isHeldSpaceEmpty({ space: bare, appliedKeys: spaceSelectionKeys(bare, [bare], []) }),
+    ).toBe(true);
+    expect(isHeldSpaceEmpty(null)).toBe(false);
   });
 
   it("a Space with listed threads is not the Space for a plain project filter", () => {
