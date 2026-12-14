@@ -7,6 +7,7 @@ import {
   resolveThreadListRowStatus,
   type ThreadListRowStatusInput,
 } from "@t3tools/client-runtime/state/thread-status";
+import type { HiddenClassification, HiddenFilterSubject } from "./sidebarSpaces.logic";
 import {
   scheduledTaskThreadMode,
   type EnvironmentId,
@@ -251,6 +252,77 @@ export function resolveHiddenInboxKeys<T>(
     if (isFilteredOut(described, input.options)) hidden.add(described.key);
   }
   return hidden;
+}
+
+/** A thread as the sidebar's filters see it. */
+export type SidebarFilterShell = AutomationAttentionInput & {
+  readonly environmentId: EnvironmentId;
+  readonly id: ThreadId;
+  readonly projectId: ProjectId;
+  readonly title: string;
+  readonly pinnedAt: string | null;
+  readonly archivedAt: unknown;
+};
+
+export interface SidebarFilterRow extends SidebarFilterThread {
+  readonly archived: boolean;
+  /** `${environmentId}:${projectId}`. */
+  readonly projectKey: string;
+}
+
+/**
+ * Describe each thread for the filters: what the hidden rules and explicit hides say, whether it
+ * is an automation (a rule or the scheduled-task evidence in `automationKeys`), and whether it
+ * waits on the user.
+ */
+export function describeSidebarFilterRows<T extends SidebarFilterShell>(
+  threads: ReadonlyArray<T>,
+  input: {
+    readonly classify: (subject: HiddenFilterSubject) => HiddenClassification;
+    readonly automationKeys: ReadonlySet<string>;
+    /** The project's display name as the sidebar shows it, which project rules test. */
+    readonly projectNameOf: (thread: T) => string | null;
+  },
+): SidebarFilterRow[] {
+  return threads.map((thread) => {
+    const key = `${thread.environmentId}:${thread.id}`;
+    const projectKey = `${thread.environmentId}:${thread.projectId}`;
+    const classified = input.classify({
+      key,
+      projectKey,
+      projectName: input.projectNameOf(thread),
+      title: thread.title,
+    });
+    return {
+      ...classified,
+      key,
+      pinnedAt: thread.pinnedAt,
+      needsUser: automationThreadNeedsUser(thread),
+      automation: classified.automation || input.automationKeys.has(key),
+      archived: thread.archivedAt !== null,
+      projectKey,
+    };
+  });
+}
+
+export type SidebarFilterToggles = Pick<
+  SidebarFilterOptions,
+  "showHiddenProjects" | "showHiddenThreads" | "showAutomations"
+>;
+
+/**
+ * What the Filters leave out of every Space, as if no thread were open and the Automations Space
+ * were not held: the status strip, the Space badges and Home (tkstang/home-hidden) read it.
+ */
+export function resolveSpacelessFilteredKeys(
+  rows: ReadonlyArray<SidebarFilterThread>,
+  toggles: SidebarFilterToggles,
+): ReadonlySet<string> {
+  return resolveHiddenInboxKeys(rows, {
+    options: { ...toggles, automationsOnly: false },
+    routeThreadKey: null,
+    describe: (row) => row,
+  });
 }
 
 interface SidebarSections<T> {

@@ -19,6 +19,7 @@ import { serverEnvironment } from "../../state/server";
 import { environmentShell } from "../../state/shell";
 import { Badge } from "../ui/badge";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { useSidebarFilteredThreadKeys } from "../sidebar/spaces/useSidebarInboxThreads";
 import { SidebarInset } from "../ui/sidebar";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
@@ -37,6 +38,7 @@ import {
   shellFeedState,
   summarizeFeedCoverage,
   taskFeedState,
+  listedBySidebarFilters,
   type WaitingItem,
   type WaitingReason,
 } from "./homePage.logic";
@@ -152,7 +154,10 @@ export function HomePage() {
   const openPullRequest = useOpenHomePullRequest();
   const now = useMinuteClock();
   const nowMs = Date.parse(now);
-  const threads = useVisibleThreadShells();
+  // Home lists what the sidebar's Filters list, across every Space (Thomas, 2026-12-14).
+  const shells = useVisibleThreadShells();
+  const sidebarFilteredKeys = useSidebarFilteredThreadKeys(shells);
+  const threads = listedBySidebarFilters(shells, sidebarFilteredKeys);
   const projects = useProjects();
   const { environments } = useEnvironments();
   const [openOnStart, setOpenOnStart] = useState(readOpenHomeOnStart);
