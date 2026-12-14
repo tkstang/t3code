@@ -44,6 +44,8 @@ export function resolveHeldSpaceHint(input: {
   const { heldSpace, projectKey } = input;
   if (heldSpace === null || heldSpace.rest || projectKey === null) return null;
   if (input.landing.some((space) => space.id === heldSpace.id)) return null;
+  // Already a member but not landing (e.g. an archived project group): adding would toggle it out.
+  if (heldSpace.projectKeys.includes(projectKey)) return null;
   return { spaceId: heldSpace.id, spaceName: heldSpace.name, projectKey };
 }
 
