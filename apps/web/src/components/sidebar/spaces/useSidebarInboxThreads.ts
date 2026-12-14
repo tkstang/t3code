@@ -2,8 +2,7 @@ import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environ
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentId } from "@t3tools/contracts";
 
-import { useSidebarProjectGroups } from "~/hooks/useSidebarProjectGroups";
-import { useProjects } from "~/state/entities";
+import { useSidebarProjectNameOf } from "~/hooks/useSidebarProjectGroups";
 import { useUiStateStore } from "~/uiStateStore";
 
 import {
@@ -156,29 +155,12 @@ function useSidebarFilterRows(input: {
 
 /**
  * Custom (tkstang/home-hidden): the threads the sidebar's Filters leave out of every Space, for
- * Home. Projects are named as the sidebar names them, since project rules test that name.
+ * Home. Pass quiet shells, as the sidebar does, so streaming ticks don't re-run the rules.
  */
 export function useSidebarFilteredThreadKeys(
   threads: ReadonlyArray<EnvironmentThreadShell>,
 ): ReadonlySet<string> {
-  const projects = useProjects();
-  const projectGroups = useSidebarProjectGroups({ environmentNicknames: true });
-  const displayNameByKey = new Map<string, string>(
-    projectGroups.flatMap((group) =>
-      group.memberProjectRefs.map(
-        (project) => [`${project.environmentId}:${project.projectId}`, group.displayName] as const,
-      ),
-    ),
-  );
-  const titleByKey = new Map<string, string>(
-    projects.map((project) => [`${project.environmentId}:${project.id}`, project.title] as const),
-  );
-  const { rows, toggles } = useSidebarFilterRows({
-    threads,
-    projectNameOf: (thread) => {
-      const key = `${thread.environmentId}:${thread.projectId}`;
-      return displayNameByKey.get(key) ?? titleByKey.get(key) ?? null;
-    },
-  });
+  const projectNameOf = useSidebarProjectNameOf();
+  const { rows, toggles } = useSidebarFilterRows({ threads, projectNameOf });
   return resolveSpacelessFilteredKeys(rows, toggles);
 }
