@@ -1,10 +1,10 @@
 /* oxlint-disable t3code/no-untranslated-copy -- English-only fork */
 import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
-import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { ArrowDownIcon, ArrowUpIcon, PlusIcon, Trash2Icon, XIcon } from "lucide-react";
 import { useState } from "react";
 import { useSidebarProjectGroups } from "~/hooks/useSidebarProjectGroups";
 import { useQuietThreadShells } from "~/state/entities";
+import { threadIdOfKey } from "../sidebar/spaces/sidebarSpaces.logic";
 import { useSidebarSpacesStore } from "../sidebar/spaces/sidebarSpacesStore";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
@@ -21,10 +21,8 @@ export function SpacesSettingsPanel() {
   const threadTitles = new Map<string, string>();
   for (const thread of threads) {
     if (thread.group && thread.archivedAt === null) groups.set(thread.group.id, thread.group.name);
-    threadTitles.set(
-      scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
-      thread.title,
-    );
+    // By thread id: a listed thread is found on whichever machine it loaded from.
+    threadTitles.set(thread.id, thread.title);
   }
   return (
     <SettingsPageContainer>
@@ -299,7 +297,7 @@ function ThreadMembers(props: {
       </h3>
       <ul>
         {props.threadKeys.map((key) => {
-          const label = props.threadTitles.get(key) ?? `Unavailable · ${key}`;
+          const label = props.threadTitles.get(threadIdOfKey(key)) ?? `Unavailable · ${key}`;
           return (
             <li
               key={key}

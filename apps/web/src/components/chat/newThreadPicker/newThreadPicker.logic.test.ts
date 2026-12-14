@@ -81,6 +81,22 @@ describe("a draft listed directly in a Space", () => {
         }),
       );
     expect(land("draft-thread")).toBe("Personal");
+    // The draft keeps its thread id when its machine changes, and so keeps its Space.
+    expect(
+      formatLandsIn(
+        resolveLandingSpaces({
+          spaces: [work, personal, unspaced],
+          pickableKeys,
+          memberProjectKeys: (key) => members[key] ?? [],
+          row: {
+            environmentId: "env-2",
+            projectId: "notes",
+            group: null,
+            threadId: "draft-thread",
+          },
+        }),
+      ),
+    ).toBe("Personal");
     expect(land("other-thread")).toBe("Unspaced");
   });
 });
