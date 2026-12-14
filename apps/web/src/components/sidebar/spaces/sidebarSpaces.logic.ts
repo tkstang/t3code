@@ -5,6 +5,8 @@
  */
 
 export const ALL_SPACE_ID = "all";
+/** The built-in Automations pill. Its colon keeps it apart from any id `makeSpaceId` makes. */
+export const AUTOMATIONS_SPACE_ID = "builtin:automations";
 
 export interface SidebarSpace {
   readonly id: string;
@@ -17,7 +19,19 @@ export interface SidebarSpace {
   readonly rest?: boolean;
 }
 
-export type AutomationFilterMode = "show" | "hide" | "only";
+export type HiddenRuleTarget = "project" | "thread";
+export type HiddenRuleAction = "hide" | "automation";
+
+/** A regular expression tested against a project's display name or a thread's title. */
+export interface HiddenRule {
+  readonly id: string;
+  readonly target: HiddenRuleTarget;
+  readonly pattern: string;
+  readonly caseSensitive: boolean;
+  readonly enabled: boolean;
+  /** `automation` files matching threads (or every thread of a matching project) as automations. */
+  readonly action: HiddenRuleAction;
+}
 
 /** The Space the user picked and the project scope keys last written for it. */
 export interface SidebarSpaceSelection {
@@ -28,22 +42,35 @@ export interface SidebarSpaceSelection {
 export interface SidebarSpacesState {
   readonly spaces: ReadonlyArray<SidebarSpace>;
   readonly selection: SidebarSpaceSelection | null;
-  readonly automationFilter: AutomationFilterMode;
-  /** Agent-launched (MCP) threads count as automations too. */
-  readonly hideAgentLaunched: boolean;
   readonly swipeEnabled: boolean;
+  readonly hiddenRules: ReadonlyArray<HiddenRule>;
+  /** Projects hidden one by one, by `${environmentId}:${projectId}`, so a rename keeps them hidden. */
+  readonly hiddenProjectKeys: ReadonlyArray<string>;
+  /** Threads hidden one by one, by scoped thread key. */
+  readonly hiddenThreadKeys: ReadonlyArray<string>;
+  /** Filters: bring hidden rows back, dimmed. */
+  readonly showHiddenThreads: boolean;
+  readonly showHiddenProjects: boolean;
+  readonly showAutomations: boolean;
+  /** The built-in Automations pill at the end of the Space bar. */
+  readonly automationsSpaceEnabled: boolean;
+  /** Sidebar-only environment names, by environment id. Pickers and settings keep the real name. */
+  readonly environmentNicknames: Readonly<Record<string, string>>;
 }
 
 export const DEFAULT_SIDEBAR_SPACES_STATE: SidebarSpacesState = {
   spaces: [],
   selection: null,
-  automationFilter: "show",
-  hideAgentLaunched: false,
   swipeEnabled: true,
+  hiddenRules: [],
+  hiddenProjectKeys: [],
+  hiddenThreadKeys: [],
+  showHiddenThreads: false,
+  showHiddenProjects: false,
+  showAutomations: false,
+  automationsSpaceEnabled: true,
+  environmentNicknames: {},
 };
-
-const isAutomationFilterMode = (value: unknown): value is AutomationFilterMode =>
-  value === "show" || value === "hide" || value === "only";
 
 function sanitizeKeys(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
@@ -81,18 +108,67 @@ export function sanitizeSidebarSpacesState(value: unknown): SidebarSpacesState {
   const selection =
     rawSelection !== null &&
     typeof rawSelection.spaceId === "string" &&
-    seen.has(rawSelection.spaceId)
+    (seen.has(rawSelection.spaceId) || rawSelection.spaceId === AUTOMATIONS_SPACE_ID)
       ? { spaceId: rawSelection.spaceId, appliedKeys: sanitizeKeys(rawSelection.appliedKeys) }
       : null;
   return {
     spaces,
     selection,
-    automationFilter: isAutomationFilterMode(raw.automationFilter)
-      ? raw.automationFilter
-      : DEFAULT_SIDEBAR_SPACES_STATE.automationFilter,
-    hideAgentLaunched: raw.hideAgentLaunched === true,
     swipeEnabled: raw.swipeEnabled !== false,
+    hiddenRules: sanitizeHiddenRules(raw.hiddenRules),
+    hiddenProjectKeys: sanitizeKeys(raw.hiddenProjectKeys),
+    hiddenThreadKeys: sanitizeKeys(raw.hiddenThreadKeys),
+    showHiddenThreads: raw.showHiddenThreads === true,
+    showHiddenProjects: raw.showHiddenProjects === true,
+    // Replaces the old Show / Hide / Only automation filter: only "show" kept automations listed.
+    showAutomations:
+      typeof raw.showAutomations === "boolean"
+        ? raw.showAutomations
+        : raw.automationFilter === "show",
+    automationsSpaceEnabled: raw.automationsSpaceEnabled !== false,
+    environmentNicknames: sanitizeEnvironmentNicknames(raw.environmentNicknames),
   };
+}
+
+function sanitizeHiddenRules(value: unknown): HiddenRule[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  return value.flatMap((entry): HiddenRule[] => {
+    if (!entry || typeof entry !== "object") return [];
+    const rule = entry as Record<string, unknown>;
+    if (typeof rule.id !== "string" || rule.id === "" || seen.has(rule.id)) return [];
+    if (typeof rule.pattern !== "string") return [];
+    seen.add(rule.id);
+    return [
+      {
+        id: rule.id,
+        target: rule.target === "project" ? "project" : "thread",
+        pattern: rule.pattern,
+        caseSensitive: rule.caseSensitive === true,
+        enabled: rule.enabled !== false,
+        action: rule.action === "automation" ? "automation" : "hide",
+      },
+    ];
+  });
+}
+
+function sanitizeEnvironmentNicknames(value: unknown): Record<string, string> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const nicknames: Record<string, string> = {};
+  for (const [environmentId, nickname] of Object.entries(value)) {
+    if (typeof nickname !== "string" || nickname.trim() === "") continue;
+    nicknames[environmentId] = nickname.trim();
+  }
+  return nicknames;
+}
+
+/** The sidebar's name for an environment: its nickname, or the real label when it has none. */
+export function resolveEnvironmentNickname(
+  nicknames: Readonly<Record<string, string>>,
+  environmentId: string,
+  label: string,
+): string {
+  return nicknames[environmentId]?.trim() || label;
 }
 
 /**
@@ -218,11 +294,13 @@ export function resolveHeldSelection(
  * Spaces look alike); else null, a Custom filter.
  */
 export function resolveActiveSpaceId(
-  state: Pick<SidebarSpacesState, "spaces" | "selection">,
+  state: Pick<SidebarSpacesState, "spaces" | "selection"> &
+    Partial<Pick<SidebarSpacesState, "automationsSpaceEnabled">>,
   persistedScopeKeys: ReadonlyArray<string>,
 ): string | null {
   const held = resolveHeldSelection(state, persistedScopeKeys);
   if (held !== null) return held.space.id;
+  if (isAutomationsSpaceHeld(state, persistedScopeKeys)) return AUTOMATIONS_SPACE_ID;
   if (persistedScopeKeys.length === 0) return ALL_SPACE_ID;
   const match = state.spaces.find(
     (space) =>
@@ -232,6 +310,22 @@ export function resolveActiveSpaceId(
       sameKeySet(space.projectKeys, persistedScopeKeys),
   );
   return match?.id ?? null;
+}
+
+/**
+ * The Automations pill is held while it is on, picked, and the project filter is still All:
+ * it lists automations across every project, so it writes no scope of its own.
+ */
+export function isAutomationsSpaceHeld(
+  state: Pick<SidebarSpacesState, "selection"> &
+    Partial<Pick<SidebarSpacesState, "automationsSpaceEnabled">>,
+  persistedScopeKeys: ReadonlyArray<string>,
+): boolean {
+  return (
+    state.automationsSpaceEnabled !== false &&
+    state.selection?.spaceId === AUTOMATIONS_SPACE_ID &&
+    persistedScopeKeys.length === 0
+  );
 }
 
 /**
@@ -252,21 +346,34 @@ export function planSpaceSync(
 }
 
 /**
- * The Space a swipe or shortcut moves to. Order is All, then Spaces in list order.
- * Like Arc it stops at either end. A custom filter (null) steps to All going back and
- * to the first Space going forward.
+ * The Space a swipe or shortcut moves to. Order is All, then Spaces in list order, then the
+ * Automations pill when it is on. Like Arc it stops at either end. A custom filter (null) steps
+ * to All going back and to the first Space going forward.
  */
 export function stepSpace(
   spaces: ReadonlyArray<SidebarSpace>,
   activeId: string | null,
   direction: -1 | 1,
+  includeAutomations = false,
 ): string | null {
-  const order = [ALL_SPACE_ID, ...spaces.map((space) => space.id)];
+  const order = spaceOrder(spaces, includeAutomations);
   if (activeId === null) return direction < 0 ? ALL_SPACE_ID : (order[1] ?? null);
   const index = order.indexOf(activeId);
   if (index < 0) return ALL_SPACE_ID;
   const next = order[index + direction];
   return next === undefined || next === activeId ? null : next;
+}
+
+/** Pill order for swipes and shortcuts: All, the Spaces, then Automations when it is on. */
+export function spaceOrder(
+  spaces: ReadonlyArray<SidebarSpace>,
+  includeAutomations: boolean,
+): string[] {
+  return [
+    ALL_SPACE_ID,
+    ...spaces.map((space) => space.id),
+    ...(includeAutomations ? [AUTOMATIONS_SPACE_ID] : []),
+  ];
 }
 
 export function makeSpaceId(name: string, existing: ReadonlyArray<SidebarSpace>): string {
@@ -367,4 +474,105 @@ export function spaceMembership(
     return space.rest ? project && !group : project || group;
   };
   return { includes, hasGroups: !space.rest && groups.size > 0, filtersGroups: groups.size > 0 };
+}
+
+/**
+ * Threads waiting on the user in each Space, by Space id, for the Space bar's badges. A thread
+ * counts where the Space's own view would list it: the held Space's membership, without the rows
+ * the automation filter hides.
+ */
+export function countSpaceNeedsInput(input: {
+  readonly spaces: readonly SidebarSpace[];
+  readonly pickableKeys: readonly string[];
+  /** `${environmentId}:${projectId}` of each member of a project group key, as the filter resolves it. */
+  readonly memberProjectKeys: (groupKey: string) => readonly string[];
+  /** Every thread in Needs Input, across all Spaces. */
+  readonly threads: readonly (SpaceRow & { readonly key: string })[];
+  /** Keys the sidebar's filters take out of every Space. */
+  readonly hiddenKeys: ReadonlySet<string>;
+  /** Automation threads, for the Automations pill, which ignores the filters. Omit when it is off. */
+  readonly automationKeys?: ReadonlySet<string> | undefined;
+}): ReadonlyMap<string, number> {
+  const counts = new Map<string, number>();
+  const { automationKeys } = input;
+  if (automationKeys !== undefined) {
+    counts.set(
+      AUTOMATIONS_SPACE_ID,
+      input.threads.filter((thread) => automationKeys.has(thread.key)).length,
+    );
+  }
+  const threads = input.threads.filter((thread) => !input.hiddenKeys.has(thread.key));
+  for (const space of input.spaces) {
+    const keys = resolveSpaceScopeKeys(space, input.spaces, input.pickableKeys);
+    const projectKeys = keys.flatMap(input.memberProjectKeys);
+    // The sidebar reads a scope with no loaded project, like an empty Space, as no projects.
+    const projects = projectKeys.length === 0 ? null : new Set(projectKeys);
+    const { includes } = spaceMembership(space, input.spaces, projects);
+    counts.set(space.id, threads.filter(includes).length);
+  }
+  return counts;
+}
+
+/** A rule's compiled pattern. An invalid pattern is inert and reports why; an empty one is inert. */
+export function compileHiddenRule(rule: Pick<HiddenRule, "pattern" | "caseSensitive">): {
+  readonly regex: RegExp | null;
+  readonly error: string | null;
+} {
+  if (rule.pattern === "") return { regex: null, error: null };
+  try {
+    return { regex: new RegExp(rule.pattern, rule.caseSensitive ? "" : "i"), error: null };
+  } catch (error) {
+    return { regex: null, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+export interface HiddenFilterSubject {
+  /** Scoped thread key. */
+  readonly key: string;
+  /** `${environmentId}:${projectId}`. */
+  readonly projectKey: string;
+  /** The project's display name, as the sidebar shows it. */
+  readonly projectName: string | null;
+  readonly title: string;
+}
+
+export interface HiddenClassification {
+  readonly hiddenProject: boolean;
+  readonly hiddenThread: boolean;
+  /** A rule files it as an automation. */
+  readonly automation: boolean;
+}
+
+/** Compile the hidden rules and explicit hides once, for every row and project folder. */
+export function compileHiddenFilters(
+  state: Pick<SidebarSpacesState, "hiddenRules" | "hiddenProjectKeys" | "hiddenThreadKeys">,
+) {
+  const rules = state.hiddenRules.flatMap((rule) => {
+    if (!rule.enabled) return [];
+    const { regex } = compileHiddenRule(rule);
+    return regex === null ? [] : [{ ...rule, regex }];
+  });
+  const projectKeys = new Set(state.hiddenProjectKeys);
+  const threadKeys = new Set(state.hiddenThreadKeys);
+  const matches = (target: HiddenRuleTarget, action: HiddenRuleAction, text: string | null) =>
+    text !== null &&
+    rules.some((rule) => rule.target === target && rule.action === action && rule.regex.test(text));
+  return {
+    /** A project folder: hidden by any member's key or by its display name. */
+    projectHidden: (project: { readonly keys: ReadonlyArray<string>; readonly name: string }) =>
+      project.keys.some((key) => projectKeys.has(key)) || matches("project", "hide", project.name),
+    classify: (subject: HiddenFilterSubject): HiddenClassification => ({
+      hiddenProject:
+        projectKeys.has(subject.projectKey) || matches("project", "hide", subject.projectName),
+      hiddenThread: threadKeys.has(subject.key) || matches("thread", "hide", subject.title),
+      automation:
+        matches("thread", "automation", subject.title) ||
+        matches("project", "automation", subject.projectName),
+    }),
+  };
+}
+
+/** Escape text for a rule that matches it literally. */
+export function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
 }
