@@ -33,7 +33,9 @@ Upgrade checks in the combined app:
   needs-input totals.
 - A hide rule removes matching rows from every section, count and badge; a hidden
   thread that needs you still lists; Show hidden threads brings rows back dimmed.
-- The Automations pill lists only automations and ignores the Filters toggles.
+- The Automations pill lists only automations and ignores the Filters toggles. It
+  shows only its calendar-clock icon, with "Automations" as its tooltip and
+  screen-reader name, to save room in the Space bar (Thomas, 2026-12-14).
 
 ## Attention (batch 1)
 
