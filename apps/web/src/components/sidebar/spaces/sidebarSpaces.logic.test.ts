@@ -470,6 +470,23 @@ describe("threads listed directly in a Space", () => {
     expect(scope.folderGroups).toEqual([vaultFolder]);
   });
 
+  it("an archived member widens nothing, so it never leaves an empty folder", () => {
+    const env = EnvironmentId.make("env-1");
+    const vaultFolder = {
+      projectKey: "vault",
+      memberProjectRefs: [{ environmentId: env, projectId: "vault" }],
+    };
+    const { includes } = spaceMembership(personalSpace, saved, null);
+    const scope = resolveRowMemberScope({
+      scopedProjectKeys: new Set(),
+      threads: [{ ...listed, archivedAt: "2026-12-14T00:00:00.000Z" }],
+      includes,
+      allProjectGroups: [vaultFolder],
+    });
+    expect(scope.scopedProjectKeys).toEqual(new Set());
+    expect(scope.folderGroups).toEqual([]);
+  });
+
   it("a Space with listed threads is not the Space for a plain project filter", () => {
     const withThread: SidebarSpace = { ...work, threadKeys: ["env-1:t-1"] };
     expect(
