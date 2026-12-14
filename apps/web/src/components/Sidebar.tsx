@@ -279,7 +279,7 @@ import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 // custom: Spaces + automation filter (tkstang/spaces-poc)
-import { projectSpaceActions } from "./sidebar/spaces/SpaceMembershipMenu";
+import { projectSpaceActions, threadSpaceActions } from "./sidebar/spaces/SpaceMembershipMenu";
 import { projectHideActions, threadHideActions } from "./sidebar/spaces/hideMenuActions";
 import { SidebarSpaceBar } from "./sidebar/spaces/SidebarSpaceBar";
 import { SidebarStatusStrip } from "./sidebar/SidebarStatusStrip";
@@ -942,17 +942,22 @@ function partitionEverySpace(input: {
   };
 }
 
-/** Custom (tkstang/sidebar-attention): puts an item in the thread menu's group above Archive. */
+/**
+ * Custom (tkstang/sidebar-attention, tkstang/space-threads): puts items in the thread menu's
+ * group above Archive.
+ */
 function insertBeforeArchive<A extends string, B extends string>(
-  item: ContextMenuItem<A>,
+  added: ReadonlyArray<ContextMenuItem<A>>,
   items: ReadonlyArray<ContextMenuItem<B>>,
 ): ReadonlyArray<ContextMenuItem<A | B>> {
   const index = items.findIndex((candidate) => candidate.id === "archive");
-  if (index < 0) return [...items, { ...item, separatorBefore: true }];
+  const separated = (separatorBefore: boolean) =>
+    added.map((item, at) => ({ ...item, separatorBefore: at === 0 && separatorBefore }));
+  if (index < 0) return [...items, ...separated(true)];
   const archive = items[index]!;
   return [
     ...items.slice(0, index),
-    { ...item, separatorBefore: archive.separatorBefore ?? false },
+    ...separated(archive.separatorBefore ?? false),
     { ...archive, separatorBefore: false },
     ...items.slice(index + 1),
   ];
@@ -3497,10 +3502,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         const wasPoppedOut = isThreadPoppedOut(threadRef);
         // custom: Hide thread, just above Archive (tkstang/sidebar-attention)
         const hideActions = threadHideActions({ key: threadKey, title: thread.title });
+        // custom: Add to Space, just above Hide thread (tkstang/space-threads)
+        const spaceActions = threadSpaceActions(threadKey);
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
             insertBeforeArchive(
-              hideActions.item,
+              [...(spaceActions.item ? [spaceActions.item] : []), hideActions.item],
               buildSidebarThreadMenuItems({
                 canOperate: readEnvironmentScope(
                   threadRef.environmentId,
@@ -3549,6 +3556,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         );
         if (clicked._tag === "Failure" || clicked.value === null) return;
         if (hideActions.handle(clicked.value)) return;
+        if (spaceActions.handle(clicked.value)) return;
         if (
           threadActionRequiresOperate(clicked.value) &&
           !checkThreadOperations([thread], isThreadTriageAction(clicked.value))

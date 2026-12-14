@@ -7,6 +7,7 @@ import {
   DEFAULT_SIDEBAR_SPACES_STATE,
   makeSpaceId,
   resolveHeldSelection,
+  toggleThreadKey,
   sanitizeSidebarSpacesState,
   type HiddenRule,
   type SidebarSpace,
@@ -66,7 +67,7 @@ interface SidebarSpacesStore extends SidebarSpacesState {
     groupIds?: readonly string[],
   ) => string | null;
   addUnspaced: () => string;
-  toggleMember: (id: string, field: "groupIds" | "projectKeys", key: string) => void;
+  toggleMember: (id: string, field: "groupIds" | "projectKeys" | "threadKeys", key: string) => void;
   updateSpaceKeys: (id: string, projectKeys: ReadonlyArray<string>) => void;
   renameSpace: (id: string, name: string) => void;
   removeSpace: (id: string) => void;
@@ -133,7 +134,12 @@ export const useSidebarSpacesStore = create<SidebarSpacesStore>((set, get) => ({
         const keys = space[field] ?? [];
         return {
           ...space,
-          [field]: keys.includes(key) ? keys.filter((k) => k !== key) : [...keys, key],
+          [field]:
+            field === "threadKeys"
+              ? toggleThreadKey(keys, key)
+              : keys.includes(key)
+                ? keys.filter((k) => k !== key)
+                : [...keys, key],
         };
       });
       // A member taken out of the Space leaves the narrowing too, so re-adding it doesn't narrow.

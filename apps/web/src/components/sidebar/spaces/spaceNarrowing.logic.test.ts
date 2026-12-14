@@ -19,6 +19,7 @@ const personal: SidebarSpace = {
   name: "Personal",
   projectKeys: ["stoa", "vault"],
   groupIds: ["research", "orchestration"],
+  threadKeys: ["env:t-1"],
 };
 const unspaced: SidebarSpace = { id: "unspaced", name: "Unspaced", projectKeys: [], rest: true };
 const spaces = [unspaced, personal];
@@ -109,6 +110,8 @@ describe("pruneSpaceNarrowing", () => {
   });
 });
 
+const threadRow = { environmentId: "env", projectId: "other", id: "t-1" };
+
 describe("resolveListedHeldSpace", () => {
   it("lists the whole Space and the stored keys while not narrowed", () => {
     const listed = resolveListedHeldSpace({ ...heldPersonal, narrowing: null }, ["stoa", "vault"]);
@@ -129,6 +132,9 @@ describe("resolveListedHeldSpace", () => {
     expect(includes({ environmentId: "env", projectId: "other", group: { id: "research" } })).toBe(
       false,
     );
+    // So does a thread the whole Space lists directly.
+    expect(spaceMembership(personal, spaces, null).includes({ ...threadRow })).toBe(true);
+    expect(includes(threadRow)).toBe(false);
   });
 
   it("lists only a narrowed group's members, with no project in scope", () => {
@@ -136,7 +142,7 @@ describe("resolveListedHeldSpace", () => {
     const listed = resolveListedHeldSpace(state, ["stoa", "vault"]);
     expect(listed?.appliedKeys).toEqual(["space-empty:personal"]);
     const membership = spaceMembership(listed!.space, spaces, null);
-    expect(membership.hasGroups).toBe(true);
+    expect(membership.hasRowMembers).toBe(true);
     expect(
       membership.includes({
         environmentId: "env",
