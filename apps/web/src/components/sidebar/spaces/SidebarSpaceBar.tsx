@@ -1,8 +1,10 @@
 /* oxlint-disable t3code/no-untranslated-copy -- personal English-only customization; translating would add keys to all 11 locale catalogs, a rebase conflict on every nightly */
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { useNavigate } from "@tanstack/react-router";
-import { BotIcon, EllipsisIcon } from "lucide-react";
-import { useEffect, useState, type MouseEvent, type RefObject } from "react";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { CalendarClockIcon, EllipsisIcon, FunnelIcon } from "lucide-react";
+import { useEffect, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
 
 import { contextMenuSourceOf, openContextMenuFromKeyboard } from "~/contextMenuSource";
 import { readLocalApi } from "~/localApi";
@@ -18,6 +20,7 @@ import {
 import { Input } from "../../ui/input";
 import type { SidebarProjectSnapshot } from "~/sidebarProjectGrouping";
 import { cn } from "~/lib/utils";
+import { NEEDS_INPUT_INDIGO } from "../../Sidebar.logic";
 import { useUiStateStore } from "~/uiStateStore";
 import {
   Menu,
@@ -34,20 +37,22 @@ import {
 } from "../../ui/menu";
 import {
   ALL_SPACE_ID,
+  AUTOMATIONS_SPACE_ID,
+  countSpaceNeedsInput,
   isEmptySpaceScope,
   planSpaceSync,
   resolveActiveSpaceId,
   resolveHeldSelection,
   spaceSelectionKeys,
+  spaceOrder,
   stepSpace,
-  type AutomationFilterMode,
 } from "./sidebarSpaces.logic";
 import { useSidebarSpacesStore } from "./sidebarSpacesStore";
 import { useSpaceSwitchGestures } from "./useSpaceSwitchGestures";
 
 /**
- * Personal customization: a row of Spaces over the project filter, plus the automation
- * thread filter. Selecting a Space writes the project scope through `onSetProjectScopeKeys`,
+ * Personal customization: a row of Spaces over the project filter, the built-in Automations
+ * Space and the Filters button. Selecting a Space writes the project scope through `onSetProjectScopeKeys`,
  * the same path the project filter menu uses, and records the selection, which holds until
  * the filter changes by other means.
  */
@@ -56,7 +61,16 @@ export function SidebarSpaceBar(props: {
   readonly projectScopeKeys: ReadonlyArray<string>;
   readonly onSetProjectScopeKeys: (keys: readonly string[]) => void;
   readonly gestureContainerRef: RefObject<HTMLElement | null>;
-  readonly hiddenAutomationCount: number;
+  /** Threads in Needs Input across every Space, for each pill's badge. */
+  readonly needsInputThreads: readonly EnvironmentThreadShell[];
+  /** Rows the filters leave out of every Space. */
+  readonly filteredKeys: ReadonlySet<string>;
+  /** Every automation thread, for the Automations pill's badge. */
+  readonly automationKeys: ReadonlySet<string>;
+  /** What each Filters toggle would bring back. */
+  readonly hiddenProjectCount: number;
+  readonly hiddenThreadCount: number;
+  readonly automationCount: number;
 }) {
   const navigate = useNavigate();
   const store = useSidebarSpacesStore();
@@ -67,6 +81,25 @@ export function SidebarSpaceBar(props: {
   const setPersistedScopeKeys = useUiStateStore((ui) => ui.setSidebarProjectScopeKeys);
   const pickableKeys = props.scopeGroups.map((group) => group.projectKey);
   const activeId = resolveActiveSpaceId(store, persistedScopeKeys);
+  const membersByGroupKey = new Map(
+    props.scopeGroups.map((group) => [
+      group.projectKey,
+      group.memberProjectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`),
+    ]),
+  );
+  const needsInputBySpace = countSpaceNeedsInput({
+    spaces: store.spaces,
+    pickableKeys,
+    memberProjectKeys: (key) => membersByGroupKey.get(key) ?? [],
+    threads: props.needsInputThreads.map((thread) => ({
+      key: scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+      environmentId: thread.environmentId,
+      projectId: thread.projectId,
+      group: thread.group,
+    })),
+    hiddenKeys: props.filteredKeys,
+    automationKeys: store.automationsSpaceEnabled ? props.automationKeys : undefined,
+  });
   const activeSpace = store.spaces.find((space) => space.id === activeId) ?? null;
   const held = resolveHeldSelection(store, persistedScopeKeys);
   const activeSpaceIsEmpty =
@@ -91,6 +124,13 @@ export function SidebarSpaceBar(props: {
       props.onSetProjectScopeKeys([]);
       return true;
     }
+    // Automations lists every project, so it holds the All scope with its own selection.
+    if (id === AUTOMATIONS_SPACE_ID) {
+      if (!store.automationsSpaceEnabled) return false;
+      store.setSelection({ spaceId: AUTOMATIONS_SPACE_ID, appliedKeys: [] });
+      props.onSetProjectScopeKeys([]);
+      return true;
+    }
     const state = useSidebarSpacesStore.getState();
     const space = state.spaces.find((candidate) => candidate.id === id);
     if (!space) return false;
@@ -102,13 +142,14 @@ export function SidebarSpaceBar(props: {
 
   useSpaceSwitchGestures({
     containerRef: props.gestureContainerRef,
-    swipeEnabled: store.swipeEnabled && store.spaces.length > 0,
+    swipeEnabled: store.swipeEnabled && (store.spaces.length > 0 || store.automationsSpaceEnabled),
+    // Automations comes last, after the Spaces, for swipes and shortcuts alike.
     onStep: (direction) => {
-      const next = stepSpace(store.spaces, activeId, direction);
+      const next = stepSpace(store.spaces, activeId, direction, store.automationsSpaceEnabled);
       return next !== null && selectSpace(next);
     },
     onPick: (index) => {
-      const id = index === 0 ? ALL_SPACE_ID : store.spaces[index - 1]?.id;
+      const id = spaceOrder(store.spaces, store.automationsSpaceEnabled)[index];
       return id !== undefined && selectSpace(id);
     },
   });
@@ -153,30 +194,67 @@ export function SidebarSpaceBar(props: {
     if (action === "left" || action === "right") store.moveSpace(id, action === "left" ? -1 : 1);
   };
 
-  const pill = (id: string, label: string) => (
-    <button
-      key={id}
-      type="button"
-      aria-pressed={activeId === id}
-      onClick={() => selectSpace(id)}
-      onContextMenu={(event) => void openSpaceMenu(event, id)}
-      onKeyDown={openContextMenuFromKeyboard}
-      className={cn(
-        "h-6 max-w-full shrink-0 cursor-pointer truncate rounded-md px-2 text-xs font-medium transition-colors",
-        activeId === id
-          ? "bg-sidebar-row-active text-sidebar-foreground"
-          : "text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
-      )}
+  const filtersOn = store.showHiddenProjects || store.showHiddenThreads || store.showAutomations;
+  const filterSwitch = (
+    filter: "showHiddenProjects" | "showHiddenThreads" | "showAutomations",
+    label: string,
+    count: number,
+  ) => (
+    <MenuCheckboxItem
+      variant="switch"
+      checked={store[filter]}
+      onCheckedChange={(checked) => store.setFilter(filter, checked === true)}
     >
-      {label}
-    </button>
+      <span className="flex items-center gap-2">
+        {label}
+        <span className="text-xs text-muted-foreground tabular-nums">{count}</span>
+      </span>
+    </MenuCheckboxItem>
   );
+
+  const pill = (id: string, label: string, icon?: ReactNode) => {
+    const needsInput = needsInputBySpace.get(id) ?? 0;
+    return (
+      <button
+        key={id}
+        type="button"
+        aria-pressed={activeId === id}
+        onClick={() => selectSpace(id)}
+        onContextMenu={(event) => void openSpaceMenu(event, id)}
+        onKeyDown={openContextMenuFromKeyboard}
+        className={cn(
+          "inline-flex h-6 max-w-full shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 text-xs font-medium transition-colors",
+          activeId === id
+            ? "bg-sidebar-row-active text-sidebar-foreground"
+            : "text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+        )}
+      >
+        {icon}
+        <span className="min-w-0 truncate">{label}</span>
+        {needsInput > 0 ? (
+          <span
+            data-custom="sidebar-space-needs-input"
+            className={cn(
+              "inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-1 text-3xs leading-none font-semibold tabular-nums",
+              NEEDS_INPUT_INDIGO.badge,
+            )}
+          >
+            {needsInput}
+            <span className="sr-only">{needsInput === 1 ? ` needs input` : ` need input`}</span>
+          </span>
+        ) : null}
+      </button>
+    );
+  };
 
   return (
     <div className="flex items-center gap-1 px-1 pt-1" data-custom="sidebar-space-bar">
       <div className="flex max-h-20 min-w-0 flex-1 flex-wrap items-center gap-0.5 overflow-x-hidden overflow-y-auto">
         {pill(ALL_SPACE_ID, `All`)}
         {store.spaces.map((space) => pill(space.id, space.name))}
+        {store.automationsSpaceEnabled
+          ? pill(AUTOMATIONS_SPACE_ID, `Automations`, <CalendarClockIcon className="size-3" />)
+          : null}
         {activeId === null ? (
           <span className="shrink-0 px-1 text-2xs text-sidebar-muted-foreground">{`Custom`}</span>
         ) : null}
@@ -199,31 +277,46 @@ export function SidebarSpaceBar(props: {
           />
         ) : null}
       </div>
-      {store.automationFilter !== "show" ? (
-        <button
-          type="button"
-          onClick={() =>
-            store.setAutomationFilter(store.automationFilter === "only" ? "hide" : "only")
+      <Menu>
+        <MenuTrigger
+          render={
+            <button
+              type="button"
+              aria-label={filtersOn ? `Filters, some hidden rows shown` : `Filters`}
+              data-custom="sidebar-filters-button"
+              className={cn(
+                "relative grid size-5 shrink-0 cursor-pointer place-items-center rounded-sm hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+                filtersOn ? "text-sidebar-foreground" : "text-sidebar-muted-foreground",
+              )}
+            />
           }
-          aria-pressed={store.automationFilter === "only"}
-          aria-label={
-            store.automationFilter === "only"
-              ? `Showing automation threads only`
-              : `Automation threads hidden; click to view them`
-          }
-          className={cn(
-            "flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-2xs",
-            store.automationFilter === "only"
-              ? "bg-sidebar-row-active text-sidebar-foreground"
-              : "text-sidebar-muted-foreground hover:bg-sidebar-row-hover",
-          )}
         >
-          <BotIcon className="size-3" />
-          {store.automationFilter === "hide" && props.hiddenAutomationCount > 0
-            ? props.hiddenAutomationCount
-            : null}
-        </button>
-      ) : null}
+          <FunnelIcon className="size-3" />
+          {filtersOn ? (
+            <span
+              aria-hidden
+              className={cn(
+                "absolute end-0 top-0 size-1.5 rounded-full ring-1 ring-sidebar",
+                NEEDS_INPUT_INDIGO.dot,
+              )}
+            />
+          ) : null}
+        </MenuTrigger>
+        <MenuPopup align="end">
+          <MenuGroup>
+            <MenuGroupLabel>{`Filters`}</MenuGroupLabel>
+            {filterSwitch("showHiddenProjects", `Show hidden projects`, props.hiddenProjectCount)}
+            {filterSwitch("showHiddenThreads", `Show hidden threads`, props.hiddenThreadCount)}
+            {filterSwitch("showAutomations", `Show automations`, props.automationCount)}
+          </MenuGroup>
+          <MenuSeparator />
+          <MenuItem
+            onClick={() => void navigate({ to: "/settings/spaces", hash: "hidden-threads" })}
+          >
+            <MenuItemLabel>{`Edit hidden rules…`}</MenuItemLabel>
+          </MenuItem>
+        </MenuPopup>
+      </Menu>
       {rename && (
         <Dialog
           open
@@ -278,7 +371,7 @@ export function SidebarSpaceBar(props: {
           <EllipsisIcon className="size-3" />
         </MenuTrigger>
         <MenuPopup align="end">
-          {store.spaces.length > 0 ? (
+          {store.spaces.length > 0 || store.automationsSpaceEnabled ? (
             <>
               <MenuGroup>
                 <MenuGroupLabel>{`Switch Space`}</MenuGroupLabel>
@@ -290,6 +383,9 @@ export function SidebarSpaceBar(props: {
                       {space.name}
                     </MenuRadioItem>
                   ))}
+                  {store.automationsSpaceEnabled ? (
+                    <MenuRadioItem value={AUTOMATIONS_SPACE_ID}>{`Automations`}</MenuRadioItem>
+                  ) : null}
                 </MenuRadioGroup>
               </MenuGroup>
               <MenuSeparator />
@@ -340,24 +436,6 @@ export function SidebarSpaceBar(props: {
               onCheckedChange={(checked) => store.setSwipeEnabled(checked === true)}
             >
               {`Swipe to switch Spaces`}
-            </MenuCheckboxItem>
-          </MenuGroup>
-          <MenuSeparator />
-          <MenuGroup>
-            <MenuGroupLabel>{`Automation threads`}</MenuGroupLabel>
-            <MenuRadioGroup
-              value={store.automationFilter}
-              onValueChange={(value) => store.setAutomationFilter(value as AutomationFilterMode)}
-            >
-              <MenuRadioItem value="show">{`Show in the list`}</MenuRadioItem>
-              <MenuRadioItem value="hide">{`Hide unless they need me`}</MenuRadioItem>
-              <MenuRadioItem value="only">{`Show only automations`}</MenuRadioItem>
-            </MenuRadioGroup>
-            <MenuCheckboxItem
-              checked={store.hideAgentLaunched}
-              onCheckedChange={(checked) => store.setHideAgentLaunched(checked === true)}
-            >
-              {`Count agent-launched threads`}
             </MenuCheckboxItem>
           </MenuGroup>
         </MenuPopup>

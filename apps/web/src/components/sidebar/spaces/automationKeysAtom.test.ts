@@ -38,7 +38,7 @@ type TaskResult = AsyncResult.AsyncResult<
 >;
 
 const keyOf = (rows: EnvironmentId[], connected: EnvironmentId[]) =>
-  [rows.join("\n"), connected.join("\n"), "0"].join(AUTOMATION_KEYS_SEPARATOR);
+  [rows.join("\n"), connected.join("\n")].join(AUTOMATION_KEYS_SEPARATOR);
 
 describe("makeAutomationKeysAtomFamily", () => {
   it("keeps a disconnected host's last task index while its rows are still listed", () => {
