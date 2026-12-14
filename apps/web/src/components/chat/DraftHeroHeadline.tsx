@@ -60,6 +60,9 @@ import { InlineButton } from "../ui/button";
 import { DraftProjectName } from "./DraftProjectName";
 import { DraftHeroProjectHeading } from "./DraftHeroProjectHeading";
 import { TriageDraftHero } from "./TriageDraftHero";
+// custom: group-first new-thread picker (tkstang/new-thread-picker)
+import { NewThreadLandsIn, PickerSpaceScopeToggle } from "./newThreadPicker/NewThreadSpaces";
+import { useHeldSpacePickerScope } from "./newThreadPicker/useHeldSpacePickerScope";
 
 const ADD_PROJECT_VALUE = "add-project";
 
@@ -278,6 +281,13 @@ export function DraftHeroHeadline({
           <span className="min-w-0 truncate">{gt`In group ${{ name: groupName }}`}</span>
         </p>
       )}
+      {/* custom: where the thread lands among Spaces (tkstang/new-thread-picker) */}
+      <NewThreadLandsIn
+        draftId={draftId}
+        activeProjectRef={activeProjectRef}
+        activeProjectGroup={activeProjectGroup}
+        pickableGroups={pickableGroups}
+      />
     </div>
   );
 }
@@ -320,6 +330,12 @@ function DraftHeroProjectPicker({
   const baseFilter = ComboboxPrimitive.useFilter();
   const combobox = useVirtualizedCombobox();
   const { canPinProjectGroup, toggleProjectGroupPin } = useProjectPin();
+  // custom: starts scoped to the held Space's projects (tkstang/new-thread-picker)
+  const spaceScope = useHeldSpacePickerScope({
+    pickableKeys: pickableGroups.map((group) => group.projectKey),
+    activeProjectKey,
+    open: hasPopupContent,
+  });
 
   const projectPickerEntries = hasPopupContent
     ? buildSidebarProjectPickerEntries({
@@ -348,7 +364,7 @@ function DraftHeroProjectPicker({
   const orderedKeys = useOrderWhileOpen(baseKeys, identityKey, hasPopupContent);
 
   const pickerSearch = hasPopupContent ? pickerQuery.trim().normalize("NFC") : "";
-  const filteredKeys =
+  const filteredKeys = (
     !hasPopupContent || pickerSearch.length === 0
       ? orderedKeys
       : orderedKeys.filter((key) => {
@@ -358,7 +374,8 @@ function DraftHeroProjectPicker({
             entry !== undefined &&
             baseFilter.contains(entry.group.displayName.normalize("NFC"), pickerSearch)
           );
-        });
+        })
+  ).filter((key) => key === ADD_PROJECT_VALUE || spaceScope.includes(key)); // custom: tkstang/new-thread-picker
   const labelForKey = (key: string) =>
     key === ADD_PROJECT_VALUE
       ? gt`Add project`
@@ -366,7 +383,7 @@ function DraftHeroProjectPicker({
   const selectedKey =
     activeProjectKey.length > 0 && orderedKeys.includes(activeProjectKey) ? activeProjectKey : null;
   const initialSelectedIndex =
-    hasPopupContent && selectedKey !== null ? orderedKeys.indexOf(selectedKey) : -1;
+    hasPopupContent && selectedKey !== null ? filteredKeys.indexOf(selectedKey) : -1; // custom: scoped list (tkstang/new-thread-picker)
   const pinShortcutLabel = hasPopupContent
     ? shortcutLabelForCommand(keybindings, "thread.pin")
     : null;
@@ -461,6 +478,8 @@ function DraftHeroProjectPicker({
             }
           }}
         />
+        {/* custom: tkstang/new-thread-picker */}
+        <PickerSpaceScopeToggle scope={spaceScope} />
         <ComboboxEmpty>
           <T>No matching projects.</T>
         </ComboboxEmpty>
