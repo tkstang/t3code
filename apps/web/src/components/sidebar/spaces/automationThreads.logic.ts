@@ -1,8 +1,7 @@
 /**
  * Custom (not upstream). Hide only on positive evidence: an `automation` tag, a recurring task
  * bound to the thread, or a per-run thread that matches an unbound task on project, title and
- * creator, was made between the task's creation and its last run, and has no message a person
- * typed (the scheduler's prompt is not user-authored). Agent-launched threads are opt-in.
+ * creator, made between the task's creation and last run, with no message a person typed.
  */
 import {
   resolveThreadListRowStatus,
@@ -16,8 +15,6 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 
-import type { AutomationFilterMode } from "./sidebarSpaces.logic";
-
 const AUTOMATION_THREAD_TAG = "automation";
 /** The run's thread and the task row are stamped by different writers. */
 const TASK_CREATED_ALLOWANCE_MS = 60_000;
@@ -27,12 +24,7 @@ const TASK_CREATED_ALLOWANCE_MS = 60_000;
  */
 const RUN_LAUNCH_ALLOWANCE_MS = 10 * 60_000;
 
-export type AutomationKind =
-  | "tagged"
-  | "scheduled-bound"
-  | "scheduled-run"
-  | "workflow"
-  | "agent-launched";
+export type AutomationKind = "tagged" | "scheduled-bound" | "scheduled-run" | "workflow";
 
 export type AutomationTaskInput = Pick<
   ScheduledTask,
@@ -147,15 +139,12 @@ function isScheduledRun(shell: AutomationShellInput, candidates: ReadonlyArray<R
 export function classifyAutomationThread(
   shell: AutomationShellInput,
   index: AutomationTaskIndex,
-  options: { readonly includeAgentLaunched: boolean },
 ): AutomationKind | null {
   if (shell.tags?.includes(AUTOMATION_THREAD_TAG)) return "tagged";
   if (index.boundThreadIds.has(shell.id)) return "scheduled-bound";
   const candidates = index.runTasks.get(runTitleKey(shell.projectId, shell.title));
   if (candidates !== undefined && isScheduledRun(shell, candidates)) return "scheduled-run";
   if (shell.workflowRun != null) return "workflow";
-  if (options.includeAgentLaunched && shell.createdBy === "agent" && shell.creationSource === "mcp")
-    return "agent-launched";
   return null;
 }
 
@@ -166,12 +155,11 @@ export function collectAutomationThreadKeys(
     readonly threads: ReadonlyArray<AutomationShellInput>;
     readonly index: AutomationTaskIndex;
   }>,
-  options: { readonly includeAgentLaunched: boolean },
 ): ReadonlySet<string> {
   const keys = new Set<string>();
   for (const environment of environments) {
     for (const thread of environment.threads) {
-      if (classifyAutomationThread(thread, environment.index, options) !== null) {
+      if (classifyAutomationThread(thread, environment.index) !== null) {
         keys.add(`${environment.environmentId}:${thread.id}`);
       }
     }
@@ -198,38 +186,64 @@ export function automationThreadNeedsUser(thread: AutomationAttentionInput): boo
   );
 }
 
-export interface AutomationFilterThread {
+export interface SidebarFilterThread {
   readonly key: string;
   readonly pinnedAt: string | null;
   readonly needsUser: boolean;
+  readonly automation: boolean;
+  readonly hiddenProject: boolean;
+  readonly hiddenThread: boolean;
+}
+
+export interface SidebarFilterOptions {
+  /** The Automations Space: automations only, whatever the rules and toggles say. */
+  readonly automationsOnly: boolean;
+  readonly showHiddenProjects: boolean;
+  readonly showHiddenThreads: boolean;
+  readonly showAutomations: boolean;
 }
 
 /**
- * Keys the filter takes out of the sidebar sections, after partitioning. hide: automations
- * unless pinned, open, or waiting on the user. only (the Automations view): everything but
- * automations and the open thread.
+ * Whether the sidebar's filters take a row out. A row waiting on the user always stays; a
+ * pinned automation stays as before. Hidden rules and explicit hides apply to everything else.
  */
+function isFilteredOut(thread: SidebarFilterThread, options: SidebarFilterOptions): boolean {
+  if (options.automationsOnly) return !thread.automation;
+  if (thread.needsUser) return false;
+  return (
+    (thread.hiddenProject && !options.showHiddenProjects) ||
+    (thread.hiddenThread && !options.showHiddenThreads) ||
+    (thread.automation && !options.showAutomations && thread.pinnedAt === null)
+  );
+}
+
+/**
+ * A hidden row that lists anyway, through a Filters toggle or as the open thread, is dimmed and
+ * marked. One shown because it waits on the user, or in the Automations Space, is not.
+ */
+export function dimsWhenListed(
+  thread: SidebarFilterThread,
+  options: SidebarFilterOptions,
+): boolean {
+  return (
+    !options.automationsOnly && !thread.needsUser && (thread.hiddenProject || thread.hiddenThread)
+  );
+}
+
+/** Keys the filters take out of the sidebar sections, after partitioning. The open thread stays. */
 export function resolveHiddenInboxKeys<T>(
   threads: ReadonlyArray<T>,
   input: {
-    readonly mode: AutomationFilterMode;
-    readonly automationKeys: ReadonlySet<string>;
+    readonly options: SidebarFilterOptions;
     readonly routeThreadKey: string | null;
-    readonly describe: (thread: T) => AutomationFilterThread;
+    readonly describe: (thread: T) => SidebarFilterThread;
   },
 ): ReadonlySet<string> {
   const hidden = new Set<string>();
-  if (input.mode === "show") return hidden;
-  if (input.mode === "hide" && input.automationKeys.size === 0) return hidden;
   for (const thread of threads) {
     const described = input.describe(thread);
     if (described.key === input.routeThreadKey) continue;
-    const isAutomation = input.automationKeys.has(described.key);
-    const keep =
-      input.mode === "only"
-        ? isAutomation
-        : !isAutomation || described.pinnedAt !== null || described.needsUser;
-    if (!keep) hidden.add(described.key);
+    if (isFilteredOut(described, input.options)) hidden.add(described.key);
   }
   return hidden;
 }

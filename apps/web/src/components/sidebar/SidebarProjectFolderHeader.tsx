@@ -11,13 +11,18 @@ import { textDirection } from "~/textDirection";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useUiStateStore } from "../../uiStateStore";
-import { resolveSidebarFolderDot, resolveThreadLastVisitedAt } from "../Sidebar.logic";
+import {
+  NEEDS_INPUT_INDIGO,
+  resolveSidebarFolderDot,
+  resolveThreadLastVisitedAt,
+} from "../Sidebar.logic";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const FOLDER_DOT_CLASS_NAME = {
   attention: "bg-warning",
+  input: NEEDS_INPUT_INDIGO.dot,
   failed: "bg-error",
   unread: "bg-success",
   working: "bg-info",
@@ -25,6 +30,7 @@ const FOLDER_DOT_CLASS_NAME = {
 
 const FOLDER_DOT_LABEL = {
   attention: msg({ context: "project folder status, read after its name" })`, needs you`,
+  input: msg({ context: "project folder status, read after its name" })`, needs you`,
   failed: msg({ context: "project folder status, read after its name" })`, failed`,
   unread: msg({ context: "project folder status, read after its name" })`, done`,
   working: msg({ context: "project folder status, read after its name" })`, working`,

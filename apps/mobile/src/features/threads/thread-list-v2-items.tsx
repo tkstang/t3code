@@ -554,6 +554,8 @@ export const ThreadListV2SettledShelfHeader = memo(function ThreadListV2SettledS
 
 const FOLDER_DOT_CLASS_NAME: Record<ProjectFolderDot, string> = {
   attention: "bg-warning-foreground",
+  // Web reads a question indigo; mobile keeps its one attention color.
+  input: "bg-warning-foreground",
   failed: "bg-danger-foreground",
   unread: "bg-adaptive-emerald-600-400",
   working: "bg-adaptive-sky-600-400",
@@ -577,7 +579,7 @@ const ThreadListV2ProjectFolderHeader = memo(function ThreadListV2ProjectFolderH
   const mutedText = sidebarPane ? "text-drawer-foreground-muted" : "text-foreground-muted";
   const mutedTint = sidebarPane ? "accent-drawer-foreground-muted" : "accent-foreground-muted";
   const folderLabel =
-    props.dot === "attention"
+    props.dot === "attention" || props.dot === "input"
       ? gt`${{ project: scope.title }}, needs you`
       : props.dot === "failed"
         ? gt`${{ project: scope.title }}, failed`

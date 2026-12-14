@@ -34,7 +34,12 @@ function setup() {
                 projectScopeKeys={[]}
                 onSetProjectScopeKeys={(keys) => ui.setSidebarProjectScopeKeys([...keys])}
                 gestureContainerRef={ref}
-                hiddenAutomationCount={0}
+                needsInputThreads={[]}
+                filteredKeys={new Set()}
+                automationKeys={new Set()}
+                hiddenProjectCount={0}
+                hiddenThreadCount={0}
+                automationCount={0}
               />
             }
           >
@@ -83,11 +88,16 @@ it("routes header and list swipes to Spaces, leaving chat and disabled swipes to
   await expect
     .element(screen.getByRole("button", { name: "Notes" }))
     .toHaveAttribute("aria-pressed", "true");
+  // The Automations Space comes last (custom, tkstang/sidebar-attention).
+  await swipe(row, 170);
+  await expect
+    .element(screen.getByRole("button", { name: "Automations" }))
+    .toHaveAttribute("aria-pressed", "true");
   await swipe(row, 170);
   expect(forward).not.toHaveBeenCalled();
   await swipe(row, -170);
   await expect
-    .element(screen.getByRole("button", { name: "Work" }))
+    .element(screen.getByRole("button", { name: "Notes" }))
     .toHaveAttribute("aria-pressed", "true");
   expect(back).not.toHaveBeenCalled();
   await swipe(screen.getByText("Chat pane").element(), -170);
