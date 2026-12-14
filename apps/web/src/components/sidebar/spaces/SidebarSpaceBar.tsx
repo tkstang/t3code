@@ -40,6 +40,7 @@ import {
   ALL_SPACE_ID,
   AUTOMATIONS_SPACE_ID,
   countSpaceNeedsInput,
+  isEmptySpaceKey,
   isEmptySpaceScope,
   planSpaceSync,
   resolveActiveSpaceId,
@@ -111,6 +112,8 @@ export function SidebarSpaceBar(props: {
     held !== null && resolveSpaceNarrowing(held.space, store.narrowing) !== null
       ? held.space.id
       : null;
+  // An empty Space's placeholder is no project, so it is never saved into a Space.
+  const savableScopeKeys = props.projectScopeKeys.filter((key) => !isEmptySpaceKey(key));
 
   // A held Space follows its projects as hosts connect and projects are added or claimed.
   const syncKeys = planSpaceSync(store, persistedScopeKeys, pickableKeys);
@@ -165,7 +168,7 @@ export function SidebarSpaceBar(props: {
 
   const commitName = () => {
     if (!naming) return;
-    const id = store.addSpace(draftName, props.projectScopeKeys);
+    const id = store.addSpace(draftName, savableScopeKeys);
     setNaming(false);
     setDraftName("");
     if (id !== null) selectSpace(id);
@@ -426,7 +429,8 @@ export function SidebarSpaceBar(props: {
               <MenuItemLabel>Manage Spaces…</MenuItemLabel>
             </MenuItem>
             <MenuItem
-              disabled={props.projectScopeKeys.length === 0}
+              // While narrowed, the filter the sidebar lists is only part of the Space.
+              disabled={savableScopeKeys.length === 0 || narrowedSpaceId !== null}
               onClick={() => setNaming(true)}
             >
               <MenuItemLabel>{`Save project filter as Space…`}</MenuItemLabel>
@@ -453,7 +457,7 @@ export function SidebarSpaceBar(props: {
                   .map((space) => (
                     <MenuItem
                       key={space.id}
-                      onClick={() => store.updateSpaceKeys(space.id, props.projectScopeKeys)}
+                      onClick={() => store.updateSpaceKeys(space.id, savableScopeKeys)}
                     >
                       <MenuItemLabel>{`Save filter into ${space.name}`}</MenuItemLabel>
                     </MenuItem>

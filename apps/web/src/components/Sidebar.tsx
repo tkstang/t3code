@@ -291,7 +291,11 @@ import {
 import { useSpaceRouteReveal } from "./sidebar/spaces/useSpaceRouteReveal";
 // custom: the split header dropdown narrows a held Space (tkstang/space-dropdown)
 import { SpaceProjectScopeMenu } from "./sidebar/spaces/SpaceProjectScopeMenu";
-import { useListedScopeKeys } from "./sidebar/spaces/useListedScopeKeys";
+import {
+  useListedScopeKeys,
+  useNarrowedSpace,
+  useSpaceGroupChoices,
+} from "./sidebar/spaces/useSpaceNarrowing";
 import { resolveEnvironmentNickname } from "./sidebar/spaces/sidebarSpaces.logic";
 import { useSidebarSpacesStore } from "./sidebar/spaces/sidebarSpacesStore";
 import {
@@ -1357,6 +1361,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // An archived project's scope reads as all projects, matching the menu.
   const scopeGroups = pickableProjectGroups(projectGroups);
   const listedProjectScopeKeys = useListedScopeKeys(persistedProjectScopeKeys);
+  const narrowedSpace = useNarrowedSpace(persistedProjectScopeKeys);
   const {
     projectScopeKeys: chosenProjectScopeKeys,
     projectGroups: chosenProjectGroups,
@@ -1370,6 +1375,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   });
   const isSearchingThreads = threadSearchQuery.trim().length > 0;
   const threads = useQuietThreadShells(isSearchingThreads);
+  // custom: thread groups the split header dropdown lists (tkstang/space-dropdown)
+  const spaceGroupChoices = useSpaceGroupChoices(threads);
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
   const listedThreads =
     promotingDraftThreadKeys.length === 0
@@ -3921,7 +3928,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               projectScope={
                 // custom: split inside a held Space, upstream's menu elsewhere (tkstang/space-dropdown)
                 <SpaceProjectScopeMenu
-                  threads={threads}
+                  groupChoices={spaceGroupChoices}
                   scopeGroups={scopeGroups}
                   scopedProjectGroups={scopedProjectGroups}
                   projectScopeKeys={projectScopeKeys}
@@ -4115,10 +4122,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   </span>
                   <button
                     type="button"
-                    onClick={() => setProjectScopeKeys([])}
+                    // custom: a narrowed Space lists all of itself instead of leaving for All (tkstang/space-dropdown)
+                    onClick={() => {
+                      if (narrowedSpace === null) return setProjectScopeKeys([]);
+                      narrowedSpace.clear();
+                      setProjectScopeKeys(persistedProjectScopeKeys);
+                    }}
                     className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-2.5 py-1 text-2xs font-medium text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
                   >
-                    <T>Show all projects</T>
+                    {narrowedSpace === null ? <T>Show all projects</T> : narrowedSpace.showAllLabel}
                   </button>
                 </>
               ) : (
