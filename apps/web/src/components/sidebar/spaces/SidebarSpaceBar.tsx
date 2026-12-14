@@ -311,7 +311,7 @@ export function SidebarSpaceBar(props: {
           </MenuGroup>
           <MenuSeparator />
           <MenuItem
-            onClick={() => void navigate({ to: "/settings/spaces", hash: "hidden-threads" })}
+            onClick={() => void navigate({ to: "/settings/sidebar", hash: "hidden-threads" })}
           >
             <MenuItemLabel>{`Edit hidden rules…`}</MenuItemLabel>
           </MenuItem>
