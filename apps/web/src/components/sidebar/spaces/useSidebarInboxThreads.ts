@@ -2,14 +2,18 @@ import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environ
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentId } from "@t3tools/contracts";
 
+import { useSidebarProjectGroups } from "~/hooks/useSidebarProjectGroups";
+import { useProjects } from "~/state/entities";
 import { useUiStateStore } from "~/uiStateStore";
 
 import {
-  automationThreadNeedsUser,
+  describeSidebarFilterRows,
   dimsWhenListed,
   resolveHiddenInboxKeys,
+  resolveSpacelessFilteredKeys,
   type SidebarFilterOptions,
   type SidebarFilterThread,
+  type SidebarFilterToggles,
 } from "./automationThreads.logic";
 import { compileHiddenFilters, isAutomationsSpaceHeld } from "./sidebarSpaces.logic";
 import { useSidebarSpacesStore } from "./sidebarSpacesStore";
@@ -39,57 +43,22 @@ export function useSidebarInboxThreads(input: {
   /** The project's display name as the sidebar shows it, which project rules test. */
   readonly projectNameOf: (thread: EnvironmentThreadShell) => string | null;
 }) {
-  const hiddenRules = useSidebarSpacesStore((state) => state.hiddenRules);
-  const hiddenProjectKeys = useSidebarSpacesStore((state) => state.hiddenProjectKeys);
-  const hiddenThreadKeys = useSidebarSpacesStore((state) => state.hiddenThreadKeys);
-  const showHiddenProjects = useSidebarSpacesStore((state) => state.showHiddenProjects);
-  const showHiddenThreads = useSidebarSpacesStore((state) => state.showHiddenThreads);
-  const showAutomations = useSidebarSpacesStore((state) => state.showAutomations);
   const automationsSpaceEnabled = useSidebarSpacesStore((state) => state.automationsSpaceEnabled);
   const selection = useSidebarSpacesStore((state) => state.selection);
   const persistedScopeKeys = useUiStateStore((state) => state.sidebarProjectScopeKeys);
-  const rowEnvironmentIds = [
-    ...new Set(input.threads.map((thread) => thread.environmentId)),
-  ].toSorted() as EnvironmentId[];
-  const classifiedKeys = useAutomationThreadKeys({ rowEnvironmentIds });
-  const filters = compileHiddenFilters({ hiddenRules, hiddenProjectKeys, hiddenThreadKeys });
+  const { filters, rows, toggles } = useSidebarFilterRows(input);
+  const { showHiddenProjects } = toggles;
   const options: SidebarFilterOptions = {
     automationsOnly: isAutomationsSpaceHeld(
       { selection, automationsSpaceEnabled },
       persistedScopeKeys,
     ),
-    showHiddenProjects,
-    showHiddenThreads,
-    showAutomations,
+    ...toggles,
   };
-  type Row = SidebarFilterThread & { readonly archived: boolean; readonly projectKey: string };
-  const rows = input.threads.map((thread): Row => {
-    const key = threadKey(thread);
-    const projectKey = `${thread.environmentId}:${thread.projectId}`;
-    const classified = filters.classify({
-      key,
-      projectKey,
-      projectName: input.projectNameOf(thread),
-      title: thread.title,
-    });
-    return {
-      ...classified,
-      key,
-      pinnedAt: thread.pinnedAt,
-      needsUser: automationThreadNeedsUser(thread),
-      automation: classified.automation || classifiedKeys.has(key),
-      archived: thread.archivedAt !== null,
-      projectKey,
-    };
-  });
   const listed = rows.filter((row) => !row.archived);
   const identity = (row: SidebarFilterThread) => row;
   // What the filters alone leave out of every Space, for the status strip and the Space badges.
-  const filteredKeys = resolveHiddenInboxKeys(rows, {
-    options: { ...options, automationsOnly: false },
-    routeThreadKey: null,
-    describe: identity,
-  });
+  const filteredKeys = resolveSpacelessFilteredKeys(rows, toggles);
   const filtered = input.isSearching
     ? new Set<string>()
     : resolveHiddenInboxKeys(rows, {
@@ -158,4 +127,58 @@ export function useSidebarInboxThreads(input: {
     ...result,
     hiding: { hiddenKeys, automationKeys: counted } satisfies SidebarInboxHiding,
   };
+}
+
+/** The compiled hidden rules and Filters toggles, and every thread described for them. */
+function useSidebarFilterRows(input: {
+  readonly threads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly projectNameOf: (thread: EnvironmentThreadShell) => string | null;
+}) {
+  const hiddenRules = useSidebarSpacesStore((state) => state.hiddenRules);
+  const hiddenProjectKeys = useSidebarSpacesStore((state) => state.hiddenProjectKeys);
+  const hiddenThreadKeys = useSidebarSpacesStore((state) => state.hiddenThreadKeys);
+  const showHiddenProjects = useSidebarSpacesStore((state) => state.showHiddenProjects);
+  const showHiddenThreads = useSidebarSpacesStore((state) => state.showHiddenThreads);
+  const showAutomations = useSidebarSpacesStore((state) => state.showAutomations);
+  const rowEnvironmentIds = [
+    ...new Set(input.threads.map((thread) => thread.environmentId)),
+  ].toSorted() as EnvironmentId[];
+  const automationKeys = useAutomationThreadKeys({ rowEnvironmentIds });
+  const filters = compileHiddenFilters({ hiddenRules, hiddenProjectKeys, hiddenThreadKeys });
+  const rows = describeSidebarFilterRows(input.threads, {
+    classify: filters.classify,
+    automationKeys,
+    projectNameOf: input.projectNameOf,
+  });
+  const toggles: SidebarFilterToggles = { showHiddenProjects, showHiddenThreads, showAutomations };
+  return { filters, rows, toggles };
+}
+
+/**
+ * Custom (tkstang/home-hidden): the threads the sidebar's Filters leave out of every Space, for
+ * Home. Projects are named as the sidebar names them, since project rules test that name.
+ */
+export function useSidebarFilteredThreadKeys(
+  threads: ReadonlyArray<EnvironmentThreadShell>,
+): ReadonlySet<string> {
+  const projects = useProjects();
+  const projectGroups = useSidebarProjectGroups({ environmentNicknames: true });
+  const displayNameByKey = new Map<string, string>(
+    projectGroups.flatMap((group) =>
+      group.memberProjectRefs.map(
+        (project) => [`${project.environmentId}:${project.projectId}`, group.displayName] as const,
+      ),
+    ),
+  );
+  const titleByKey = new Map<string, string>(
+    projects.map((project) => [`${project.environmentId}:${project.id}`, project.title] as const),
+  );
+  const { rows, toggles } = useSidebarFilterRows({
+    threads,
+    projectNameOf: (thread) => {
+      const key = `${thread.environmentId}:${thread.projectId}`;
+      return displayNameByKey.get(key) ?? titleByKey.get(key) ?? null;
+    },
+  });
+  return resolveSpacelessFilteredKeys(rows, toggles);
 }
