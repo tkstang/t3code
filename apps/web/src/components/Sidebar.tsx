@@ -143,7 +143,7 @@ import {
 } from "../hooks/useThreadActions";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useProjectPin } from "../hooks/useProjectGroupUpdate";
-import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
+import { sidebarProjectNameOf, useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
 import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
 import { registerAdvanceToNextThread } from "../advanceToNextThread";
 import { registerSettleAndAdvance, registerSnoozeAndAdvance } from "../settleAndAdvance";
@@ -1677,10 +1677,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     isSearching: isSearchingThreads,
     routeThreadKey: routeRowThreadKey,
     spaceReveal,
-    projectNameOf: (thread) => {
-      const key = `${thread.environmentId}:${thread.projectId}` as const;
-      return projectDisplayNameByKey.get(key) ?? projectByKey.get(key)?.title ?? null;
-    },
+    // custom: one project naming for the sidebar and Home's filters (tkstang/home-hidden)
+    projectNameOf: sidebarProjectNameOf(projectGroups, projects),
   });
   const inboxHiding = sidebarFilters.hiding;
   const {
