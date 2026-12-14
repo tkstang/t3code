@@ -13,7 +13,12 @@ import {
   type SidebarSpaceSelection,
   type SidebarSpacesState,
 } from "./sidebarSpaces.logic";
-import { pruneSpaceNarrowing, type SpaceNarrowing } from "./spaceNarrowing.logic";
+import {
+  narrowingAfterStoredChange,
+  pruneSpaceNarrowing,
+  retainHeldNarrowing,
+  type SpaceNarrowing,
+} from "./spaceNarrowing.logic";
 
 /**
  * Device-local, like the project filter it builds on (`t3code:ui-state:v1`). Kept in its own
@@ -238,6 +243,15 @@ export const useSidebarSpacesStore = create<SidebarSpacesStore>((set, get) => ({
 
 useSidebarSpacesStore.subscribe((state) => write(state));
 
+// Leaving the held Space by any path (Show all projects, a filter change, another window) ends
+// its narrowing. Checked on filter writes only: a held Space's sync records the new keys first.
+useUiStateStore.subscribe((ui, previous) => {
+  if (ui.sidebarProjectScopeKeys === previous.sidebarProjectScopeKeys) return;
+  const state = useSidebarSpacesStore.getState();
+  const narrowing = retainHeldNarrowing(state, ui.sidebarProjectScopeKeys);
+  if (narrowing !== state.narrowing) useSidebarSpacesStore.setState({ narrowing });
+});
+
 if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
   // Another window (a pop-out) changed Spaces.
   window.addEventListener("storage", (event) => {
@@ -245,7 +259,7 @@ if (typeof window !== "undefined" && typeof window.addEventListener === "functio
     const next = read();
     useSidebarSpacesStore.setState((state) => ({
       ...next,
-      narrowing: pruneSpaceNarrowing(state.narrowing, next.spaces),
+      narrowing: narrowingAfterStoredChange(state.narrowing, next),
     }));
   });
 }
