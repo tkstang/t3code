@@ -15,6 +15,7 @@ import {
   resolveActiveSpaceId,
   resolveEnvironmentNickname,
   resolveHeldSpaceReveal,
+  resolveRowMemberScope,
   resolveSpaceScopeKeys,
   spaceSelectionKeys,
   spaceMembership,
@@ -349,6 +350,114 @@ it("keeps group membership across hosts and reload without claiming sibling thre
   const only = spaceMembership({ ...saved[0]!, projectKeys: [] }, saved, null);
   expect(only.includes(member)).toBe(true);
   expect(only.includes(sibling)).toBe(false);
+});
+
+describe("threads listed directly in a Space", () => {
+  const vault = { environmentId: "env-1", projectId: "vault" };
+  const listed = { ...vault, id: "t-1" };
+  const personalSpace: SidebarSpace = {
+    id: "personal",
+    name: "Personal",
+    projectKeys: [],
+    threadKeys: ["env-1:t-1"],
+  };
+  const unspaced: SidebarSpace = { id: "rest", name: "Unspaced", projectKeys: [], rest: true };
+  const saved = [work, personalSpace, unspaced];
+
+  it("loads saved Spaces without threadKeys as before, and sanitizes stored ones", () => {
+    const old = sanitizeSidebarSpacesState({
+      spaces: [{ id: "work", name: "Work", projectKeys: ["a"], groupIds: ["g"] }],
+    });
+    expect(old.spaces).toEqual([{ id: "work", name: "Work", projectKeys: ["a"], groupIds: ["g"] }]);
+    const stored = sanitizeSidebarSpacesState({
+      spaces: [
+        { id: "personal", name: "Personal", projectKeys: [], threadKeys: ["e:t", "e:t", 4, ""] },
+        { id: "rest", name: "Unspaced", projectKeys: [], rest: true, threadKeys: ["e:t"] },
+        { id: "bad", name: "Bad", projectKeys: [], threadKeys: "e:t" },
+      ],
+    });
+    expect(stored.spaces).toEqual([
+      { id: "personal", name: "Personal", projectKeys: [], threadKeys: ["e:t"] },
+      { id: "rest", name: "Unspaced", projectKeys: [], rest: true },
+      { id: "bad", name: "Bad", projectKeys: [] },
+    ]);
+  });
+
+  it("lists the thread itself, its draft, and nothing else from its project", () => {
+    const membership = spaceMembership(personalSpace, saved, null);
+    expect(membership.includes(listed)).toBe(true);
+    expect(membership.includes({ ...vault, threadId: "t-1" })).toBe(true);
+    expect(membership.includes({ ...vault, id: "t-2" })).toBe(false);
+    expect(membership.includes({ ...listed, environmentId: "env-2" })).toBe(false);
+    expect(membership.includes(vault)).toBe(false);
+    expect(membership.hasRowMembers).toBe(true);
+    expect(membership.filtersGroups).toBe(true);
+  });
+
+  it("adds to a Space's projects and groups", () => {
+    const mixed: SidebarSpace = { ...work, groupIds: ["g"], threadKeys: ["env-1:t-1"] };
+    const membership = spaceMembership(mixed, [mixed], new Set(["env-1:app"]));
+    expect(membership.includes({ environmentId: "env-1", projectId: "app", id: "x" })).toBe(true);
+    expect(membership.includes({ ...vault, id: "y", group: { id: "g" } })).toBe(true);
+    expect(membership.includes(listed)).toBe(true);
+    expect(membership.includes({ ...vault, id: "z" })).toBe(false);
+  });
+
+  it("keeps the thread out of Unspaced while any Space lists it", () => {
+    const rest = spaceMembership(unspaced, saved, new Set(["env-1:vault"]));
+    expect(rest.includes(listed)).toBe(false);
+    expect(rest.includes({ ...vault, id: "t-2" })).toBe(true);
+    expect(rest.filtersGroups).toBe(true);
+    expect(rest.hasRowMembers).toBe(false);
+    const unlisted = spaceMembership(unspaced, [work, unspaced], new Set(["env-1:vault"]));
+    expect(unlisted.includes(listed)).toBe(true);
+    expect(unlisted.filtersGroups).toBe(false);
+  });
+
+  it("counts a waiting thread in the Space that lists it, not in Unspaced", () => {
+    const counts = countSpaceNeedsInput({
+      spaces: saved,
+      pickableKeys: ["github.com/acme/app", "vault"],
+      memberProjectKeys: (key) => (key === "vault" ? ["env-1:vault"] : ["env-1:app"]),
+      threads: [
+        { ...listed, key: "env-1:t-1" },
+        { ...vault, id: "t-2", key: "env-1:t-2" },
+      ],
+      hiddenKeys: new Set(),
+    });
+    expect([...counts]).toEqual([
+      ["work", 0],
+      ["personal", 1],
+      ["rest", 1],
+    ]);
+  });
+
+  it("widens the held Space's scope and folders to the listed thread's project", () => {
+    const env = EnvironmentId.make("env-1");
+    const folder = (projectKey: string, projectId: string) => ({
+      projectKey,
+      memberProjectRefs: [{ environmentId: env, projectId }],
+    });
+    const app = folder("github.com/acme/app", "app");
+    const vaultFolder = folder("vault", "vault");
+    const other = folder("other", "other");
+    const { includes } = spaceMembership(personalSpace, saved, null);
+    const scope = resolveRowMemberScope({
+      scopedProjectKeys: new Set(),
+      threads: [listed, { ...vault, id: "t-2" }, { environmentId: "env-1", projectId: "other" }],
+      includes,
+      allProjectGroups: [app, vaultFolder, other],
+    });
+    expect(scope.scopedProjectKeys).toEqual(new Set(["env-1:vault"]));
+    expect(scope.folderGroups).toEqual([vaultFolder]);
+  });
+
+  it("a Space with listed threads is not the Space for a plain project filter", () => {
+    const withThread: SidebarSpace = { ...work, threadKeys: ["env-1:t-1"] };
+    expect(
+      resolveActiveSpaceId({ spaces: [withThread], selection: null }, work.projectKeys),
+    ).toBeNull();
+  });
 });
 
 describe("environment nicknames", () => {

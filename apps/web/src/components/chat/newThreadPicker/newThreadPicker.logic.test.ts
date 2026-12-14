@@ -63,6 +63,28 @@ describe("resolveLandingSpaces", () => {
   });
 });
 
+describe("a draft listed directly in a Space", () => {
+  it("lands in that Space and stays out of Unspaced", () => {
+    const personal: SidebarSpace = {
+      id: "personal",
+      name: "Personal",
+      projectKeys: [],
+      threadKeys: ["env-1:draft-thread"],
+    };
+    const land = (threadId: string) =>
+      formatLandsIn(
+        resolveLandingSpaces({
+          spaces: [work, personal, unspaced],
+          pickableKeys,
+          memberProjectKeys: (key) => members[key] ?? [],
+          row: { environmentId: "env-1", projectId: "notes", group: null, threadId },
+        }),
+      );
+    expect(land("draft-thread")).toBe("Personal");
+    expect(land("other-thread")).toBe("Unspaced");
+  });
+});
+
 describe("resolveHeldSpaceHint", () => {
   const landing = [work];
 

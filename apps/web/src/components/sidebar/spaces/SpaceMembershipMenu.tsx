@@ -1,4 +1,5 @@
 /* oxlint-disable t3code/no-untranslated-copy -- English-only fork */
+import type { ContextMenuItem } from "@t3tools/contracts";
 import { LayersIcon } from "lucide-react";
 import {
   Menu,
@@ -109,6 +110,38 @@ export function projectSpaceActions(project: { projectKey: string; displayName: 
           .getState()
           .toggleMember(id.slice(6), "projectKeys", project.projectKey);
       else return false;
+      return true;
+    },
+  };
+}
+
+type ThreadSpaceMenuId = "spaces" | `thread-space:${string}`;
+
+/**
+ * Custom (tkstang/space-threads): the thread row's Add to Space submenu, one checkbox per Space
+ * that lists the thread directly. Null without a Space to add to; Unspaced is computed, never listed.
+ */
+export function threadSpaceActions(threadKey: string) {
+  const spaces = useSidebarSpacesStore.getState().spaces.filter((s) => !s.rest);
+  const item: ContextMenuItem<ThreadSpaceMenuId> | null =
+    spaces.length === 0
+      ? null
+      : {
+          id: "spaces",
+          label: "Add to Space",
+          children: spaces.map((space) => ({
+            id: `thread-space:${space.id}` as const,
+            label: space.name,
+            checked: space.threadKeys?.includes(threadKey) ?? false,
+          })),
+        };
+  return {
+    item,
+    handle(id: string | null): id is ThreadSpaceMenuId {
+      if (!id?.startsWith("thread-space:")) return false;
+      useSidebarSpacesStore
+        .getState()
+        .toggleMember(id.slice("thread-space:".length), "threadKeys", threadKey);
       return true;
     },
   };
