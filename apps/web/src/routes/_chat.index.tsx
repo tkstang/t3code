@@ -27,6 +27,7 @@ import {
   useEnvironments,
   usePrimaryEnvironment,
 } from "../state/environments";
+import { HomeStartupGate } from "../components/home/HomeStartupGate";
 import { expectsPrimaryEnvironment, useEnvironmentShellHasSnapshot } from "../state/shell";
 
 const PRIMARY_STARTUP_TIMEOUT_MS = 5_000;
@@ -40,7 +41,12 @@ function ChatIndexRouteView() {
     if (environments.length === 0) return <HostedEmptyState />;
   }
 
-  return <IndexDraftLanding />;
+  // Custom build: at app startup, Home can replace the draft landing (opt-in on the Home page).
+  return (
+    <HomeStartupGate>
+      <IndexDraftLanding />
+    </HomeStartupGate>
+  );
 }
 
 function IndexDraftLanding() {
