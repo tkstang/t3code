@@ -174,6 +174,23 @@ export function SidebarSpaceBar(props: {
     if (id !== null) selectSpace(id);
   };
 
+  // Deleting asks first, as Settings does (Thomas, 2026-12-14).
+  const confirmRemoveSpace = async (space: { readonly id: string; readonly name: string }) => {
+    const api = readLocalApi();
+    if (!api) return;
+    const confirmed = await settlePromise(() =>
+      api.dialogs.confirm(
+        [
+          `Delete ${space.name}?`,
+          "Its projects, thread groups and threads stay; only the Space is removed.",
+        ].join("\n"),
+        { variant: "destructive" },
+      ),
+    );
+    if (confirmed._tag === "Failure" || !confirmed.value) return;
+    useSidebarSpacesStore.getState().removeSpace(space.id);
+  };
+
   const openSpaceMenu = async (event: MouseEvent<HTMLButtonElement>, id: string) => {
     event.preventDefault();
     event.stopPropagation();
@@ -445,7 +462,7 @@ export function SidebarSpaceBar(props: {
                 <MenuItem onClick={() => store.moveSpace(activeSpace.id, -1)}>
                   <MenuItemLabel>{`Move ${activeSpace.name} left`}</MenuItemLabel>
                 </MenuItem>
-                <MenuItem onClick={() => store.removeSpace(activeSpace.id)}>
+                <MenuItem onClick={() => void confirmRemoveSpace(activeSpace)}>
                   <MenuItemLabel>{`Delete ${activeSpace.name}`}</MenuItemLabel>
                 </MenuItem>
               </>

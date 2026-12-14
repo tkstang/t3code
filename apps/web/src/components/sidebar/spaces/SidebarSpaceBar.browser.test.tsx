@@ -4,6 +4,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { act, render, stubGlobal } from "../../../../test/render";
 import { useUiStateStore } from "~/uiStateStore";
+import { ConfirmDialogHost } from "../../ConfirmDialogHost";
 import { HistorySwipeNavigation } from "../../HistorySwipeNavigation";
 import { SidebarContent } from "../../ui/sidebar";
 import { SidebarSpaceBar } from "./SidebarSpaceBar";
@@ -144,4 +145,41 @@ it("marks a narrowed Space and re-picking its pill lists the whole Space again",
   await expect
     .element(screen.getByRole("button", { name: "Work", exact: true }))
     .toHaveAttribute("aria-pressed", "true");
+});
+
+it("deletes the active Space from the ⋯ menu only after confirming", async () => {
+  using state = setup();
+  await using screen = await render(
+    <>
+      {state.element}
+      <ConfirmDialogHost />
+    </>,
+  );
+  await screen.getByRole("button", { name: "Work" }).click();
+  const deleteWork = async () => {
+    await screen.getByRole("button", { name: "Spaces", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Delete Work" }).click();
+    const dialog = page.getByRole("alertdialog");
+    await expect.element(dialog.getByText("Delete Work?", { exact: true })).toBeVisible();
+    await expect
+      .element(
+        dialog.getByText(
+          "Its projects, thread groups and threads stay; only the Space is removed.",
+          { exact: true },
+        ),
+      )
+      .toBeVisible();
+    return dialog;
+  };
+  await (await deleteWork()).getByRole("button", { name: "Cancel" }).click();
+  await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
+  expect(useSidebarSpacesStore.getState().spaces.map((space) => space.id)).toEqual([
+    "work",
+    "notes",
+  ]);
+  await (await deleteWork()).getByRole("button", { name: "Confirm", exact: true }).click();
+  await expect
+    .poll(() => useSidebarSpacesStore.getState().spaces.map((space) => space.id))
+    .toEqual(["notes"]);
+  expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual([]);
 });
