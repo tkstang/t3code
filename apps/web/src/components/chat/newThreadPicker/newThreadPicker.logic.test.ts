@@ -83,6 +83,12 @@ describe("resolveHeldSpaceHint", () => {
       resolveHeldSpaceHint({ heldSpace: null, landing, projectKey: "github.com/acme/app" }),
     ).toBeNull();
   });
+
+  it("stays hidden when the held Space already lists the project, so the action never removes it", () => {
+    expect(
+      resolveHeldSpaceHint({ heldSpace: side, landing, projectKey: "github.com/me/site" }),
+    ).toBeNull();
+  });
 });
 
 describe("resolvePickerSpaceScope", () => {
