@@ -386,6 +386,27 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("sidebar order projects thread groups"), CUSTOM_T3_LABEL, "Unspaced"],
   },
   {
+    id: "hidden-threads",
+    title: msg("Hidden threads"),
+    to: "/settings/spaces",
+    searchTerms: [
+      msg("hide hidden rules regex pattern projects threads unhide filters automation"),
+      CUSTOM_T3_LABEL,
+    ],
+  },
+  {
+    id: "automations-space",
+    title: msg("Automations Space"),
+    to: "/settings/spaces",
+    searchTerms: [msg("automation scheduled tasks pill sidebar spaces"), CUSTOM_T3_LABEL],
+  },
+  {
+    id: "sidebar-environment-names",
+    title: msg("Sidebar environment names"),
+    to: "/settings/spaces",
+    searchTerms: [msg("nickname rename machine host environment label sidebar"), CUSTOM_T3_LABEL],
+  },
+  {
     id: "color-scheme",
     title: msg("Color scheme"),
     to: "/settings/appearance",

@@ -78,6 +78,8 @@ export function ShelfHeader(props: {
 
 const FOLDER_DOT_COLOR: Record<ProjectFolderDot, (theme: Theme) => string> = {
   attention: (theme) => theme.warningForeground,
+  // Web reads a question indigo; mobile keeps its one attention color.
+  input: (theme) => theme.warningForeground,
   failed: (theme) => theme.danger,
   unread: (theme) => theme.online,
   working: (theme) => theme.working,
