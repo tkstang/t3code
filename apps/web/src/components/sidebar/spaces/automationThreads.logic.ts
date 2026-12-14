@@ -7,7 +7,6 @@ import {
   resolveThreadListRowStatus,
   type ThreadListRowStatusInput,
 } from "@t3tools/client-runtime/state/thread-status";
-import type { HiddenClassification, HiddenFilterSubject } from "./sidebarSpaces.logic";
 import {
   scheduledTaskThreadMode,
   type EnvironmentId,
@@ -16,6 +15,8 @@ import {
   type ScheduledTask,
   type ThreadId,
 } from "@t3tools/contracts";
+
+import type { HiddenClassification, HiddenFilterSubject } from "./sidebarSpaces.logic";
 
 const AUTOMATION_THREAD_TAG = "automation";
 /** The run's thread and the task row are stamped by different writers. */
