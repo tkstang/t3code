@@ -18,9 +18,11 @@ import {
   resolveRowMemberScope,
   resolveSpaceScopeKeys,
   spaceSelectionKeys,
+  spaceListsThread,
   spaceMembership,
   sanitizeSidebarSpacesState,
   stepSpace,
+  toggleThreadKey,
   trackSwipe,
   type HiddenFilterSubject,
   type HiddenRule,
@@ -388,10 +390,26 @@ describe("threads listed directly in a Space", () => {
     expect(membership.includes(listed)).toBe(true);
     expect(membership.includes({ ...vault, threadId: "t-1" })).toBe(true);
     expect(membership.includes({ ...vault, id: "t-2" })).toBe(false);
-    expect(membership.includes({ ...listed, environmentId: "env-2" })).toBe(false);
     expect(membership.includes(vault)).toBe(false);
     expect(membership.hasRowMembers).toBe(true);
     expect(membership.filtersGroups).toBe(true);
+  });
+
+  it("matches by thread id, so the thread stays listed after its machine changes", () => {
+    const moved = { environmentId: "env-2", projectId: "vault", id: "t-1" };
+    expect(spaceMembership(personalSpace, saved, null).includes(moved)).toBe(true);
+    expect(
+      spaceMembership(personalSpace, saved, null).includes({ ...moved, threadId: "t-1" }),
+    ).toBe(true);
+    expect(spaceMembership(unspaced, saved, new Set(["env-2:vault"])).includes(moved)).toBe(false);
+    expect(spaceListsThread(personalSpace, "env-2:t-1")).toBe(true);
+    expect(spaceListsThread(personalSpace, "env-2:t-2")).toBe(false);
+  });
+
+  it("toggles by thread id: a key stored under another machine counts as a member", () => {
+    expect(toggleThreadKey(["env-1:t-1"], "env-2:t-1")).toEqual([]);
+    expect(toggleThreadKey(["env-1:t-1"], "env-1:t-2")).toEqual(["env-1:t-1", "env-1:t-2"]);
+    expect(toggleThreadKey([], "env-1:t-1")).toEqual(["env-1:t-1"]);
   });
 
   it("adds to a Space's projects and groups", () => {
