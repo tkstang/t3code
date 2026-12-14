@@ -523,17 +523,20 @@ export function spaceMembership(
 
 /**
  * A Space with row members lists them from any project: widen the scope and the folders to the
- * projects that hold a loaded member. Rows are still checked one by one after partitioning.
+ * projects that hold a loaded, unarchived member. An archived member never lists, so its project
+ * would only add an empty folder. Rows are still checked one by one after partitioning.
  */
 export function resolveRowMemberScope<G extends SpaceRevealGroup>(input: {
   readonly scopedProjectKeys: ReadonlySet<string> | null;
-  readonly threads: readonly SpaceRow[];
+  readonly threads: readonly (SpaceRow & { readonly archivedAt?: string | null })[];
   readonly includes: (row: SpaceRow) => boolean;
   readonly allProjectGroups: readonly G[];
 }): { readonly scopedProjectKeys: ReadonlySet<string>; readonly folderGroups: readonly G[] } {
   const keys = new Set(input.scopedProjectKeys);
   for (const thread of input.threads) {
-    if (input.includes(thread)) keys.add(`${thread.environmentId}:${thread.projectId}`);
+    if (!thread.archivedAt && input.includes(thread)) {
+      keys.add(`${thread.environmentId}:${thread.projectId}`);
+    }
   }
   return {
     scopedProjectKeys: keys,
