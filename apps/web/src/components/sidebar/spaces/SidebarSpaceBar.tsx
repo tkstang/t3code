@@ -18,6 +18,7 @@ import {
   DialogClose,
 } from "../../ui/dialog";
 import { Input } from "../../ui/input";
+import { SharedTooltipTrigger } from "../../ui/shared-tooltip";
 import type { SidebarProjectSnapshot } from "~/sidebarProjectGrouping";
 import { cn } from "~/lib/utils";
 import { NEEDS_INPUT_INDIGO } from "../../Sidebar.logic";
@@ -212,9 +213,10 @@ export function SidebarSpaceBar(props: {
     </MenuCheckboxItem>
   );
 
-  const pill = (id: string, label: string, icon?: ReactNode) => {
+  // custom: iconOnly keeps the label for screen readers and the tooltip (tkstang/sidebar-attention)
+  const pill = (id: string, label: string, icon?: ReactNode, iconOnly = false) => {
     const needsInput = needsInputBySpace.get(id) ?? 0;
-    return (
+    const button = (
       <button
         key={id}
         type="button"
@@ -223,14 +225,15 @@ export function SidebarSpaceBar(props: {
         onContextMenu={(event) => void openSpaceMenu(event, id)}
         onKeyDown={openContextMenuFromKeyboard}
         className={cn(
-          "inline-flex h-6 max-w-full shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 text-xs font-medium transition-colors",
+          "inline-flex h-6 max-w-full shrink-0 cursor-pointer items-center gap-1 rounded-md text-xs font-medium transition-colors",
+          iconOnly ? "px-1.5" : "px-2",
           activeId === id
             ? "bg-sidebar-row-active text-sidebar-foreground"
             : "text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
         )}
       >
         {icon}
-        <span className="min-w-0 truncate">{label}</span>
+        <span className={iconOnly ? "sr-only" : "min-w-0 truncate"}>{label}</span>
         {needsInput > 0 ? (
           <span
             data-custom="sidebar-space-needs-input"
@@ -245,6 +248,11 @@ export function SidebarSpaceBar(props: {
         ) : null}
       </button>
     );
+    return iconOnly ? (
+      <SharedTooltipTrigger key={id} render={button} label={label} side="bottom" />
+    ) : (
+      button
+    );
   };
 
   return (
@@ -253,7 +261,7 @@ export function SidebarSpaceBar(props: {
         {pill(ALL_SPACE_ID, `All`)}
         {store.spaces.map((space) => pill(space.id, space.name))}
         {store.automationsSpaceEnabled
-          ? pill(AUTOMATIONS_SPACE_ID, `Automations`, <CalendarClockIcon className="size-3" />)
+          ? pill(AUTOMATIONS_SPACE_ID, `Automations`, <CalendarClockIcon className="size-3.5" />, true)
           : null}
         {activeId === null ? (
           <span className="shrink-0 px-1 text-2xs text-sidebar-muted-foreground">{`Custom`}</span>
