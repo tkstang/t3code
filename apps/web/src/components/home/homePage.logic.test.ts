@@ -9,6 +9,13 @@ import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  describeSidebarFilterRows,
+  resolveSpacelessFilteredKeys,
+  type SidebarFilterToggles,
+} from "../sidebar/spaces/automationThreads.logic";
+import { compileHiddenFilters } from "../sidebar/spaces/sidebarSpaces.logic";
+
+import {
   automationRunBadge,
   countUnsyncedPullRequests,
   deriveOpenPullRequests,
@@ -16,6 +23,7 @@ import {
   deriveWaitingForYou,
   formatAgo,
   latestBriefing,
+  listedBySidebarFilters,
   openPullRequestsSummary,
   pullRequestAttention,
   shellFeedState,
@@ -560,5 +568,73 @@ it("keeps the latest completed scheduled briefing through later chat, a failed r
     working: false,
     held: true,
     failed: false,
+  });
+});
+
+// Custom (tkstang/home-hidden): Home applies the sidebar's Filters before every panel.
+describe("listedBySidebarFilters", () => {
+  const unread = {
+    latestRun: completedRun("2026-12-10T10:00:00.000Z"),
+    lastVisitedAt: "2026-12-10T09:30:00.000Z",
+  };
+  const threads = [
+    // A thread-title rule hides the first three; the fourth sits in an explicitly hidden project.
+    thread("asks", { title: "[bot] asks", hasPendingUserInput: true }),
+    thread("approves", { title: "[bot] approves", hasPendingApprovals: true }),
+    thread("done", { title: "[bot] done", ...unread }),
+    thread("hidden-pr", { projectId: "project-hidden", pullRequests: [prLink(1, {})] }),
+    thread("automation-pr", { pullRequests: [prLink(2, {})] }),
+    thread("pinned-automation-pr", { pullRequests: [prLink(3, {})] }),
+    thread("plain-pr", { pullRequests: [prLink(4, {})] }),
+  ].map((shell) => ({ ...shell, pinnedAt: shell.id === "pinned-automation-pr" ? NOW : null }));
+  const filters = compileHiddenFilters({
+    hiddenRules: [
+      {
+        id: "bots",
+        target: "thread",
+        pattern: "^\\[bot\\]",
+        caseSensitive: false,
+        enabled: true,
+        action: "hide",
+      },
+    ],
+    hiddenProjectKeys: ["env-a:project-hidden"],
+    hiddenThreadKeys: [],
+  });
+  const rows = describeSidebarFilterRows(threads, {
+    classify: filters.classify,
+    automationKeys: new Set(["env-a:automation-pr", "env-a:pinned-automation-pr"]),
+    projectNameOf: () => null,
+  });
+  const listed = (toggles: Partial<SidebarFilterToggles> = {}) =>
+    listedBySidebarFilters(
+      threads,
+      resolveSpacelessFilteredKeys(rows, {
+        showHiddenProjects: false,
+        showHiddenThreads: false,
+        showAutomations: false,
+        ...toggles,
+      }),
+    );
+  const prNumbers = (list: ReadonlyArray<HomeThread>) =>
+    deriveOpenPullRequests(list)
+      .map((item) => item.number)
+      .toSorted();
+  const waitingIds = (list: ReadonlyArray<HomeThread>) =>
+    deriveWaitingForYou(list, { now: NOW })
+      .map((item) => item.threadId as string)
+      .toSorted();
+
+  it("keeps hidden threads waiting on the user, drops other hidden rows and automations", () => {
+    const list = listed();
+    expect(waitingIds(list)).toEqual(["approves", "asks"]);
+    // A pinned automation stays listed, as in the sidebar.
+    expect(prNumbers(list)).toEqual([3, 4]);
+  });
+
+  it("each Filters toggle brings back its own rows", () => {
+    expect(prNumbers(listed({ showHiddenProjects: true }))).toEqual([1, 3, 4]);
+    expect(prNumbers(listed({ showAutomations: true }))).toEqual([2, 3, 4]);
+    expect(waitingIds(listed({ showHiddenThreads: true }))).toEqual(["approves", "asks", "done"]);
   });
 });
