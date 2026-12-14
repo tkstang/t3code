@@ -13,6 +13,7 @@ import {
   MenuTrigger,
 } from "../../ui/menu";
 import { Button } from "../../ui/button";
+import { spaceListsThread } from "./sidebarSpaces.logic";
 import { useSidebarSpacesStore } from "./sidebarSpacesStore";
 
 type Member = { field: "groupIds" | "projectKeys"; memberKey: string; name: string };
@@ -132,7 +133,7 @@ export function threadSpaceActions(threadKey: string) {
           children: spaces.map((space) => ({
             id: `thread-space:${space.id}` as const,
             label: space.name,
-            checked: space.threadKeys?.includes(threadKey) ?? false,
+            checked: spaceListsThread(space, threadKey),
           })),
         };
   return {

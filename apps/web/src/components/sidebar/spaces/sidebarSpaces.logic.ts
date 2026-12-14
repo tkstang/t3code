@@ -15,7 +15,10 @@ export interface SidebarSpace {
   readonly projectKeys: ReadonlyArray<string>;
   /** A group spans environments. Keep its ID even while its hosts are offline. */
   readonly groupIds?: readonly string[];
-  /** Single threads listed directly, by scoped thread key (`${environmentId}:${threadId}`). */
+  /**
+   * Single threads listed directly, stored as scoped thread keys (`${environmentId}:${threadId}`)
+   * but matched by thread id alone, so a draft or thread that changes machine stays listed.
+   */
   readonly threadKeys?: readonly string[];
   /** True: every pickable project that no other Space lists ("everything else"). */
   readonly rest?: boolean;
@@ -473,6 +476,24 @@ export interface SpaceRow {
   readonly threadId?: string;
 }
 
+/** The thread id of a scoped thread key. Environment ids hold no colon (`parseScopedThreadKey`). */
+export function threadIdOfKey(key: string): string {
+  return key.slice(key.indexOf(":") + 1);
+}
+
+/** Whether a Space lists this thread directly, on any machine. */
+export function spaceListsThread(space: SidebarSpace, threadKey: string): boolean {
+  const id = threadIdOfKey(threadKey);
+  return space.threadKeys?.some((key) => threadIdOfKey(key) === id) ?? false;
+}
+
+/** Add a thread, or remove it however its key was stored, so one id is never listed twice. */
+export function toggleThreadKey(keys: readonly string[], threadKey: string): string[] {
+  const id = threadIdOfKey(threadKey);
+  const others = keys.filter((key) => threadIdOfKey(key) !== id);
+  return others.length < keys.length ? others : [...keys, threadKey];
+}
+
 /** A Space listing members row by row (groups or single threads), not only whole projects. */
 export function spaceHasRowMembers(space: SidebarSpace): boolean {
   return !!space.groupIds?.length || !!space.threadKeys?.length;
@@ -487,12 +508,11 @@ export function spaceMembership(
 ) {
   const claimers = space.rest ? spaces : [space];
   const groups = new Set(claimers.flatMap((s) => s.groupIds ?? []));
-  const threads = new Set(claimers.flatMap((s) => s.threadKeys ?? []));
+  const threads = new Set(claimers.flatMap((s) => s.threadKeys ?? []).map(threadIdOfKey));
   const includes = (row: SpaceRow) => {
     const id = row.id ?? row.threadId;
     const claimed =
-      (!!row.group && groups.has(row.group.id)) ||
-      (id !== undefined && threads.has(`${row.environmentId}:${id}`));
+      (!!row.group && groups.has(row.group.id)) || (id !== undefined && threads.has(id));
     const project = projects?.has(`${row.environmentId}:${row.projectId}`) ?? false;
     return space.rest ? project && !claimed : project || claimed;
   };

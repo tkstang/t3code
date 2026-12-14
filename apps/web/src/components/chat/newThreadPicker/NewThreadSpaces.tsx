@@ -9,7 +9,7 @@ import { useQuietThreadShells } from "~/state/entities";
 import { useEnvironments } from "~/state/environments";
 import { useUiStateStore } from "~/uiStateStore";
 import { ComposerContextLabel } from "../../ComposerContextLabel";
-import { resolveHeldSelection } from "../../sidebar/spaces/sidebarSpaces.logic";
+import { resolveHeldSelection, spaceListsThread } from "../../sidebar/spaces/sidebarSpaces.logic";
 import { useSidebarSpacesStore } from "../../sidebar/spaces/sidebarSpacesStore";
 import { InlineButton } from "../../ui/button";
 import {
@@ -218,7 +218,7 @@ function DraftSpaceMenu(props: { readonly threadKey: string }) {
         {spaces.map((space) => (
           <MenuCheckboxItem
             key={space.id}
-            checked={space.threadKeys?.includes(props.threadKey) ?? false}
+            checked={spaceListsThread(space, props.threadKey)}
             onCheckedChange={() =>
               useSidebarSpacesStore.getState().toggleMember(space.id, "threadKeys", props.threadKey)
             }
