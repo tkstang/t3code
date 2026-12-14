@@ -12,7 +12,14 @@ import { ComposerContextLabel } from "../../ComposerContextLabel";
 import { resolveHeldSelection } from "../../sidebar/spaces/sidebarSpaces.logic";
 import { useSidebarSpacesStore } from "../../sidebar/spaces/sidebarSpacesStore";
 import { InlineButton } from "../../ui/button";
-import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../../ui/menu";
+import {
+  Menu,
+  MenuCheckboxItem,
+  MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuTrigger,
+} from "../../ui/menu";
 import { Separator } from "../../ui/separator";
 import { ComposerControl } from "../ComposerControl";
 import { useComposerMenuProps } from "../composerEventScope";
@@ -129,8 +136,14 @@ export function NewThreadLandsIn(props: {
   const draftGroup = useComposerDraftStore((store) =>
     props.draftId ? (store.getDraftSession(props.draftId)?.group ?? null) : null,
   );
+  // The draft's thread id is the sent thread's, so a Space can list the draft directly.
+  const draftThreadId = useComposerDraftStore((store) =>
+    props.draftId ? (store.getDraftSession(props.draftId)?.threadId ?? null) : null,
+  );
   const { activeProjectRef, activeProjectGroup } = props;
   if (spaces.length === 0 || activeProjectRef === null) return null;
+  const draftThreadKey =
+    draftThreadId === null ? null : `${activeProjectRef.environmentId}:${draftThreadId}`;
   const members = new Map(
     props.pickableGroups.map((group) => [
       group.projectKey,
@@ -145,6 +158,7 @@ export function NewThreadLandsIn(props: {
       environmentId: activeProjectRef.environmentId,
       projectId: activeProjectRef.projectId,
       group: groupsEnabled ? draftGroup : null,
+      ...(draftThreadId === null ? {} : { threadId: draftThreadId }),
     },
   });
   const hint = resolveHeldSpaceHint({
@@ -157,6 +171,7 @@ export function NewThreadLandsIn(props: {
       <p className="flex max-w-full items-center gap-1.5">
         <LayersIcon aria-hidden className="size-4 shrink-0" />
         <span className="min-w-0 truncate">Lands in: {formatLandsIn(landing)}</span>
+        {draftThreadKey === null ? null : <DraftSpaceMenu threadKey={draftThreadKey} />}
       </p>
       {hint === null || activeProjectGroup === null ? null : (
         <p className="flex max-w-full flex-wrap items-center justify-center gap-x-1.5 text-xs">
@@ -171,9 +186,48 @@ export function NewThreadLandsIn(props: {
           >
             Add {activeProjectGroup.displayName} to {hint.spaceName}
           </InlineButton>
+          {draftThreadKey === null ? null : (
+            <>
+              <span aria-hidden>·</span>
+              <InlineButton
+                tone="muted"
+                onClick={() =>
+                  useSidebarSpacesStore
+                    .getState()
+                    .toggleMember(hint.spaceId, "threadKeys", draftThreadKey)
+                }
+              >
+                Add this thread
+              </InlineButton>
+            </>
+          )}
         </p>
       )}
     </div>
+  );
+}
+
+/** Lists the new thread in a Space directly, whatever its project and group. */
+function DraftSpaceMenu(props: { readonly threadKey: string }) {
+  const spaces = useSidebarSpacesStore((state) => state.spaces).filter((space) => !space.rest);
+  if (spaces.length === 0) return null;
+  return (
+    <Menu>
+      <MenuTrigger render={<InlineButton tone="muted" />}>Add to Space</MenuTrigger>
+      <MenuPopup align="center">
+        {spaces.map((space) => (
+          <MenuCheckboxItem
+            key={space.id}
+            checked={space.threadKeys?.includes(props.threadKey) ?? false}
+            onCheckedChange={() =>
+              useSidebarSpacesStore.getState().toggleMember(space.id, "threadKeys", props.threadKey)
+            }
+          >
+            {space.name}
+          </MenuCheckboxItem>
+        ))}
+      </MenuPopup>
+    </Menu>
   );
 }
 

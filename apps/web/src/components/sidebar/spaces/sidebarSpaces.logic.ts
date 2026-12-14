@@ -15,6 +15,8 @@ export interface SidebarSpace {
   readonly projectKeys: ReadonlyArray<string>;
   /** A group spans environments. Keep its ID even while its hosts are offline. */
   readonly groupIds?: readonly string[];
+  /** Single threads listed directly, by scoped thread key (`${environmentId}:${threadId}`). */
+  readonly threadKeys?: readonly string[];
   /** True: every pickable project that no other Space lists ("everything else"). */
   readonly rest?: boolean;
 }
@@ -93,11 +95,13 @@ export function sanitizeSidebarSpacesState(value: unknown): SidebarSpacesState {
     if (id === "" || id === ALL_SPACE_ID || name === "" || seen.has(id)) continue;
     seen.add(id);
     const groupIds = sanitizeKeys(space.groupIds);
+    const threadKeys = sanitizeKeys(space.threadKeys);
     spaces.push({
       id,
       name,
       projectKeys: sanitizeKeys(space.projectKeys),
       ...(groupIds.length && !space.rest ? { groupIds } : {}),
+      ...(threadKeys.length && !space.rest ? { threadKeys } : {}),
       ...(space.rest === true ? { rest: true } : {}),
     });
   }
@@ -310,7 +314,7 @@ export function resolveActiveSpaceId(
   const match = state.spaces.find(
     (space) =>
       !space.rest &&
-      !space.groupIds?.length &&
+      !spaceHasRowMembers(space) &&
       space.projectKeys.length > 0 &&
       sameKeySet(space.projectKeys, persistedScopeKeys),
   );
@@ -463,22 +467,60 @@ export interface SpaceRow {
   readonly environmentId: string;
   readonly projectId: string;
   readonly group?: { readonly id: string } | null | undefined;
+  /** A thread shell's id. Without it (or `threadId`), only project and group membership apply. */
+  readonly id?: string;
+  /** A draft's thread id, which the thread keeps when it is sent. */
+  readonly threadId?: string;
+}
+
+/** A Space listing members row by row (groups or single threads), not only whole projects. */
+export function spaceHasRowMembers(space: SidebarSpace): boolean {
+  return !!space.groupIds?.length || !!space.threadKeys?.length;
 }
 
 // The saved project filter contains only whole projects. Widening that filter to
-// a group's projects would also admit every unrelated thread in those projects.
+// a group's or a thread's project would also admit every unrelated thread in it.
 export function spaceMembership(
   space: SidebarSpace,
   spaces: readonly SidebarSpace[],
   projects: ReadonlySet<string> | null,
 ) {
-  const groups = new Set(space.rest ? spaces.flatMap((s) => s.groupIds ?? []) : space.groupIds);
+  const claimers = space.rest ? spaces : [space];
+  const groups = new Set(claimers.flatMap((s) => s.groupIds ?? []));
+  const threads = new Set(claimers.flatMap((s) => s.threadKeys ?? []));
   const includes = (row: SpaceRow) => {
-    const group = !!row.group && groups.has(row.group.id);
+    const id = row.id ?? row.threadId;
+    const claimed =
+      (!!row.group && groups.has(row.group.id)) ||
+      (id !== undefined && threads.has(`${row.environmentId}:${id}`));
     const project = projects?.has(`${row.environmentId}:${row.projectId}`) ?? false;
-    return space.rest ? project && !group : project || group;
+    return space.rest ? project && !claimed : project || claimed;
   };
-  return { includes, hasGroups: !space.rest && groups.size > 0, filtersGroups: groups.size > 0 };
+  const rowMembers = groups.size + threads.size > 0;
+  // filtersGroups: rows are checked one by one, so server Settled totals per project don't apply.
+  return { includes, hasRowMembers: !space.rest && rowMembers, filtersGroups: rowMembers };
+}
+
+/**
+ * A Space with row members lists them from any project: widen the scope and the folders to the
+ * projects that hold a loaded member. Rows are still checked one by one after partitioning.
+ */
+export function resolveRowMemberScope<G extends SpaceRevealGroup>(input: {
+  readonly scopedProjectKeys: ReadonlySet<string> | null;
+  readonly threads: readonly SpaceRow[];
+  readonly includes: (row: SpaceRow) => boolean;
+  readonly allProjectGroups: readonly G[];
+}): { readonly scopedProjectKeys: ReadonlySet<string>; readonly folderGroups: readonly G[] } {
+  const keys = new Set(input.scopedProjectKeys);
+  for (const thread of input.threads) {
+    if (input.includes(thread)) keys.add(`${thread.environmentId}:${thread.projectId}`);
+  }
+  return {
+    scopedProjectKeys: keys,
+    folderGroups: input.allProjectGroups.filter((group) =>
+      group.memberProjectRefs.some((ref) => keys.has(`${ref.environmentId}:${ref.projectId}`)),
+    ),
+  };
 }
 
 /**

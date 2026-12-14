@@ -66,7 +66,7 @@ interface SidebarSpacesStore extends SidebarSpacesState {
     groupIds?: readonly string[],
   ) => string | null;
   addUnspaced: () => string;
-  toggleMember: (id: string, field: "groupIds" | "projectKeys", key: string) => void;
+  toggleMember: (id: string, field: "groupIds" | "projectKeys" | "threadKeys", key: string) => void;
   updateSpaceKeys: (id: string, projectKeys: ReadonlyArray<string>) => void;
   renameSpace: (id: string, name: string) => void;
   removeSpace: (id: string) => void;
