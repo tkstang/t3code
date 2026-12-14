@@ -29,8 +29,11 @@ touches, and so the likely conflicts, are:
 Home's use of the sidebar's Hidden threads rules is on its own branch,
 `tkstang/home-hidden-<nightly>`, cut from the combined `tkstang/custom-6183` because it
 reads the sidebar-attention filters. On a new nightly, rebase it after `home` and
-`sidebar-attention`. It touches only fork files (`HomePage.tsx`, `homePage.logic.ts`,
-`automationThreads.logic.ts`, `useSidebarInboxThreads.ts`).
+`sidebar-attention`. Besides fork files (`HomePage.tsx`, `homePage.logic.ts`,
+`automationThreads.logic.ts`, `useSidebarInboxThreads.ts`), it edits two upstream files,
+marked `custom: … (tkstang/home-hidden)`: `hooks/useSidebarProjectGroups.ts` (unsorted
+snapshots split out, plus `sidebarProjectNameOf` and `useSidebarProjectNameOf`) and
+`Sidebar.tsx` (its filter hook names projects through `sidebarProjectNameOf`).
 
 Upgrade checks in the combined app:
 
