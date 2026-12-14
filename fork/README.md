@@ -11,3 +11,15 @@ Scripts for this fork's combined web build. Nothing here ships in the app.
 - `features.tsv`: the features in assembly order, with each one's build marker.
 
 When moving to a new nightly, turn on `git config rerere.enabled true` so identical conflict resolutions replay. For a conflict that needed judgment, add a dated line under "## Ports" in that feature's doc: the file, what upstream changed, and how the fork's change was kept.
+
+Feature docs live in `fork/features/`:
+
+| Feature                                       | Doc                                                       |
+| --------------------------------------------- | --------------------------------------------------------- |
+| Spaces and the automation filter              | [spaces.md](features/spaces.md)                           |
+| Sidebar attention, hidden threads and filters | [sidebar-attention.md](features/sidebar-attention.md)     |
+| Needs Input                                   | [needs-input.md](features/needs-input.md)                 |
+| Working shelf slots                           | [working-shelf-slots.md](features/working-shelf-slots.md) |
+| Home                                          | [home.md](features/home.md)                               |
+| Split panes                                   | [splits.md](features/splits.md)                           |
+| New-thread picker                             | [new-thread-picker.md](features/new-thread-picker.md)     |

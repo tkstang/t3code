@@ -94,6 +94,8 @@ import { MiddleTruncate } from "./ui/middle-truncate";
 import { ComposerSurface } from "./chat/ComposerSurface";
 import { useComposerMenuProps } from "./chat/composerEventScope";
 import { cn } from "~/lib/utils";
+// custom: group-first new-thread picker (tkstang/new-thread-picker)
+import { NewThreadGroupPicker } from "./chat/newThreadPicker/NewThreadSpaces";
 
 import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
@@ -916,6 +918,8 @@ export const BranchToolbar = memo(function BranchToolbar({
       data-compact={labelsOverflow ? "" : undefined}
       className={cn("gap-1 text-xs font-normal text-foreground/70 dark:text-muted-foreground")}
     >
+      {/* custom: a new thread's group comes first (tkstang/new-thread-picker) */}
+      {draftId ? <NewThreadGroupPicker draftId={draftId} environmentId={environmentId} /> : null}
       {showGitControls ? (
         <div className="contents @xl/composer-surface:hidden">
           <RunContextSelector {...runContextProps} />
