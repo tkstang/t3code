@@ -56,11 +56,25 @@ describe("classifyAutomationThread", () => {
     const bound = ThreadId.make("bound");
     const woken = ThreadId.make("woken");
     const index = buildAutomationTaskIndex([
-      task({ threadId: bound }),
+      task({ threadId: bound, threadMode: "fresh_session" }),
       task({ id: "wake" as never, threadId: woken, schedule: { type: "once" } as never }),
     ]);
     expect(classifyAutomationThread(shell({ id: bound }), index)).toBe("scheduled-bound");
     expect(classifyAutomationThread(shell({ id: woken }), index)).toBeNull();
+  });
+
+  it("a bound recurring task counts only when each run starts a fresh session", () => {
+    const fresh = ThreadId.make("fresh");
+    const looped = ThreadId.make("looped");
+    const legacy = ThreadId.make("legacy");
+    const index = buildAutomationTaskIndex([
+      task({ id: "fresh" as never, threadId: fresh, threadMode: "fresh_session" }),
+      task({ id: "loop" as never, threadId: looped, threadMode: "continue" }),
+      task({ id: "legacy" as never, threadId: legacy, threadMode: undefined }),
+    ]);
+    expect(classifyAutomationThread(shell({ id: fresh }), index)).toBe("scheduled-bound");
+    expect(classifyAutomationThread(shell({ id: looped }), index)).toBeNull();
+    expect(classifyAutomationThread(shell({ id: legacy }), index)).toBeNull();
   });
 
   it("a per-run thread matches its task by project, title and creator, between creation and last run", () => {
