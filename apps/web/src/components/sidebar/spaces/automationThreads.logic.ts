@@ -1,6 +1,6 @@
 /**
  * Custom (not upstream). Hide only on positive evidence: an `automation` tag, a recurring task
- * bound to the thread, or a per-run thread that matches an unbound task on project, title and
+ * bound to a thread nobody typed in, or a per-run thread that matches an unbound task on project, title and
  * creator, made between the task's creation and last run, with no message a person typed.
  */
 import {
@@ -141,7 +141,10 @@ export function classifyAutomationThread(
   index: AutomationTaskIndex,
 ): AutomationKind | null {
   if (shell.tags?.includes(AUTOMATION_THREAD_TAG)) return "tagged";
-  if (index.boundThreadIds.has(shell.id)) return "scheduled-bound";
+  // A recurring task on a thread a person writes in is a check-in loop (a wake, a babysitter),
+  // not an automation; only a thread nobody typed in counts. Older servers send no authored time.
+  if (index.boundThreadIds.has(shell.id) && shell.latestUserAuthoredMessageAt == null)
+    return "scheduled-bound";
   const candidates = index.runTasks.get(runTitleKey(shell.projectId, shell.title));
   if (candidates !== undefined && isScheduledRun(shell, candidates)) return "scheduled-run";
   if (shell.workflowRun != null) return "workflow";

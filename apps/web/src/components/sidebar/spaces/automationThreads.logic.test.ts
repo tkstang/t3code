@@ -63,6 +63,21 @@ describe("classifyAutomationThread", () => {
     expect(classifyAutomationThread(shell({ id: woken }), index)).toBeNull();
   });
 
+  it("a recurring task on a thread a person typed in is a check-in loop, not an automation", () => {
+    const looped = ThreadId.make("looped");
+    const index = buildAutomationTaskIndex([task({ threadId: looped })]);
+    const typedAt = new Date("2026-12-02T11:00:00.000Z");
+    expect(
+      classifyAutomationThread(
+        shell({ id: looped, latestUserMessageAt: typedAt, latestUserAuthoredMessageAt: typedAt }),
+        index,
+      ),
+    ).toBeNull();
+    expect(
+      classifyAutomationThread(shell({ id: looped, latestUserAuthoredMessageAt: null }), index),
+    ).toBe("scheduled-bound");
+  });
+
   it("a per-run thread matches its task by project, title and creator, between creation and last run", () => {
     const index = buildAutomationTaskIndex([task({})]);
     expect(classifyAutomationThread(runShell({ title: "Hourly PR check" }), index)).toBe(
