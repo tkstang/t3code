@@ -204,7 +204,12 @@ export function spaceSelectionKeys(
 }
 
 export function isEmptySpaceScope(keys: ReadonlyArray<string>): boolean {
-  return keys.length === 1 && keys[0]!.startsWith(EMPTY_SPACE_KEY_PREFIX);
+  return keys.length === 1 && isEmptySpaceKey(keys[0]!);
+}
+
+/** The placeholder an empty Space writes, which no project has. */
+export function isEmptySpaceKey(key: string): boolean {
+  return key.startsWith(EMPTY_SPACE_KEY_PREFIX);
 }
 
 interface SpaceRevealGroup {

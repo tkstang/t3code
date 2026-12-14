@@ -1,8 +1,15 @@
 /* oxlint-disable t3code/no-untranslated-copy -- personal English-only customization; translating would add keys to all 11 locale catalogs, a rebase conflict on every nightly */
 import { Combobox as ComboboxPrimitive } from "@base-ui/react/combobox";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
-import { CheckIcon, GroupIcon, LayersIcon, PlusIcon, SettingsIcon, XIcon } from "lucide-react";
+import {
+  CheckIcon,
+  FolderPlusIcon,
+  GroupIcon,
+  LayersIcon,
+  PlusIcon,
+  SettingsIcon,
+  XIcon,
+} from "lucide-react";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -32,6 +39,7 @@ import {
   ComboboxTrigger,
 } from "../../ui/combobox";
 import { TooltipScrollDismissArea } from "../../ui/tooltip";
+import { ADD_PROJECT_SCOPE_ITEM_VALUE } from "../../Sidebar.logic";
 import { SidebarHeaderIconButton } from "../SidebarThreadHeader";
 import {
   SidebarProjectScopeMenu,
@@ -46,12 +54,13 @@ import {
   resolveSpaceNarrowing,
   resolveSplitScopeSpace,
   SPACE_SCOPE_ALL_ITEM,
+  type SpaceScopeChoice,
   type SpaceScopeItem,
 } from "./spaceNarrowing.logic";
 
 type Props = SidebarProjectScopeMenuProps & {
-  /** Threads the sidebar holds, for the thread groups a Space can list or add. */
-  readonly threads: ReadonlyArray<EnvironmentThreadShell>;
+  /** Groups of loaded threads (`useSpaceGroupChoices`), which a Space can list or add. */
+  readonly groupChoices: ReadonlyArray<SpaceScopeChoice>;
 };
 
 /**
@@ -59,7 +68,7 @@ type Props = SidebarProjectScopeMenuProps & {
  * the Space and edits its membership, "Add to <Space>" adds to it. Everywhere else (All, Unspaced,
  * Automations, a Custom filter) it is upstream's project filter, unchanged.
  */
-export function SpaceProjectScopeMenu({ threads, ...props }: Props) {
+export function SpaceProjectScopeMenu({ groupChoices, ...props }: Props) {
   const persistedScopeKeys = useUiStateStore((store) => store.sidebarProjectScopeKeys);
   const spaces = useSidebarSpacesStore((state) => state.spaces);
   const selection = useSidebarSpacesStore((state) => state.selection);
@@ -71,7 +80,7 @@ export function SpaceProjectScopeMenu({ threads, ...props }: Props) {
       key={space.id}
       {...props}
       space={space}
-      threads={threads}
+      groupChoices={groupChoices}
       persistedScopeKeys={persistedScopeKeys}
     />
   );
@@ -101,7 +110,7 @@ type Section = {
 
 function SpaceSplitScopeMenu({
   space,
-  threads,
+  groupChoices,
   persistedScopeKeys,
   scopeGroups,
   showProjectEnvironments,
@@ -111,6 +120,7 @@ function SpaceSplitScopeMenu({
   onSetProjectScopeKeys,
   onProjectMenu,
   onOpenProjectSettings,
+  onOpenAddProject,
 }: Props & {
   readonly space: SidebarSpace;
   readonly persistedScopeKeys: ReadonlyArray<string>;
@@ -134,28 +144,34 @@ function SpaceSplitScopeMenu({
     hasPopupContent,
   );
   const projectByKey = new Map(scopeGroups.map((project) => [project.projectKey, project]));
-  const groupNames = new Map<string, string>();
-  for (const thread of threads) {
-    if (thread.group && thread.archivedAt === null) {
-      groupNames.set(thread.group.id, thread.group.name);
-    }
-  }
+  const groupNames = new Map(groupChoices.map((choice) => [choice.key, choice.label]));
   const model = buildSpaceScopeMenu({
     space,
     projects: orderedGroups.map((project) => ({
       key: project.projectKey,
       label: project.displayName,
     })),
-    groups: [...groupNames].map(([key, label]) => ({ key, label })),
+    groups: groupChoices,
     query: hasPopupContent ? query.normalize("NFC") : "",
     matches: (label, text) => baseFilter.contains(label.normalize("NFC"), text),
   });
   const allLabel = `All of ${space.name}`;
   const labelOf = (value: string) =>
-    value === SPACE_SCOPE_ALL_ITEM ? allLabel : model.labelOf(value);
+    value === SPACE_SCOPE_ALL_ITEM
+      ? allLabel
+      : value === ADD_PROJECT_SCOPE_ITEM_VALUE
+        ? "Add project"
+        : model.labelOf(value);
   const sections: Section[] = [
     ...(model.showAll
-      ? [{ value: "all" as const, label: null, items: [SPACE_SCOPE_ALL_ITEM] }]
+      ? [
+          {
+            value: "all" as const,
+            label: null,
+            // Upstream's "Add project" row first, as in its menu.
+            items: [ADD_PROJECT_SCOPE_ITEM_VALUE, SPACE_SCOPE_ALL_ITEM],
+          },
+        ]
       : []),
     ...(model.inItems.length > 0
       ? [{ value: "in" as const, label: `In ${space.name}`, items: model.inItems }]
@@ -185,6 +201,8 @@ function SpaceSplitScopeMenu({
     scopeChanged();
   };
   const toggleMembership = (item: SpaceScopeItem) => {
+    // The row moves to the other section, so a repeated key press must not act on it again.
+    highlightedRef.current = null;
     useSidebarSpacesStore.getState().toggleMember(space.id, item.field, item.key);
   };
 
@@ -233,6 +251,15 @@ function SpaceSplitScopeMenu({
 
   const renderRow = (value: string) => {
     const label = labelOf(value);
+    if (value === ADD_PROJECT_SCOPE_ITEM_VALUE) {
+      return (
+        <ComboboxItem key={value} value={value} hideIndicator>
+          <FolderPlusIcon className="size-4 shrink-0" />
+          <span className="min-w-0 truncate text-sm">{label}</span>
+          <span className="ml-auto size-7 shrink-0 sm:size-6" />
+        </ComboboxItem>
+      );
+    }
     if (value === SPACE_SCOPE_ALL_ITEM) {
       return (
         <ComboboxItem
@@ -388,6 +415,11 @@ function SpaceSplitScopeMenu({
           return;
         }
         if (typeof value !== "string") return;
+        if (value === ADD_PROJECT_SCOPE_ITEM_VALUE) {
+          setOpenState(false);
+          onOpenAddProject();
+          return;
+        }
         if (value === SPACE_SCOPE_ALL_ITEM) {
           useSidebarSpacesStore.getState().setNarrowing(null);
           scopeChanged();
@@ -460,9 +492,10 @@ function SpaceSplitScopeMenu({
               toggleProjectGroupPin(project);
               return;
             }
-            // Mod+Backspace is the × for the highlighted "In" row.
+            // Mod+Backspace is the × for the highlighted "In" row, unless it would edit the query.
             if (
               item?.section === "in" &&
+              query === "" &&
               event.key === "Backspace" &&
               (event.metaKey || event.ctrlKey) &&
               !event.altKey &&

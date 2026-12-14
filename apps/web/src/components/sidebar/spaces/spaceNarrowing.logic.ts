@@ -104,6 +104,47 @@ export function pruneSpaceNarrowing(
   return pruned !== null && memberCount(pruned) === memberCount(narrowing) ? narrowing : pruned;
 }
 
+/**
+ * Keep the narrowing only while the project filter still holds its Space. Once the held selection
+ * ends (the filter was cleared or changed by other means), it is dropped so it can't come back.
+ */
+export function retainHeldNarrowing(
+  state: NarrowingState,
+  persistedScopeKeys: ReadonlyArray<string>,
+): SpaceNarrowing | null {
+  if (state.narrowing === null) return null;
+  const held = resolveHeldSelection(state, persistedScopeKeys);
+  return held?.space.id === state.narrowing.spaceId ? state.narrowing : null;
+}
+
+/**
+ * This window's narrowing after another window rewrote the stored Spaces: kept, minus removed
+ * members, only while the stored selection still names its Space.
+ */
+export function narrowingAfterStoredChange(
+  narrowing: SpaceNarrowing | null,
+  next: HeldState,
+): SpaceNarrowing | null {
+  if (narrowing === null || next.selection?.spaceId !== narrowing.spaceId) return null;
+  return pruneSpaceNarrowing(narrowing, next.spaces);
+}
+
+/** The groups of loaded, unarchived threads, by name, for the dropdown's group rows. */
+export function threadGroupChoices(
+  threads: ReadonlyArray<{
+    readonly group?: { readonly id: string; readonly name: string } | null | undefined;
+    readonly archivedAt: string | null;
+  }>,
+): SpaceScopeChoice[] {
+  const names = new Map<string, string>();
+  for (const thread of threads) {
+    if (thread.group && thread.archivedAt === null) names.set(thread.group.id, thread.group.name);
+  }
+  return [...names]
+    .map(([key, label]) => ({ key, label }))
+    .toSorted((a, b) => a.label.localeCompare(b.label) || a.key.localeCompare(b.key));
+}
+
 /** The Space limited to its narrowed members, which the sidebar lists in its place. */
 export function narrowedSpace(space: SidebarSpace, narrowing: SpaceNarrowing): SidebarSpace {
   const { groupIds: _groupIds, ...rest } = space;
