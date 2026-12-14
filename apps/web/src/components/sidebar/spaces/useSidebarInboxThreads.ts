@@ -97,9 +97,10 @@ export function useSidebarInboxThreads(input: {
         routeThreadKey: input.routeThreadKey,
         describe: identity,
       });
-  // Hidden projects whose open thread, or a thread waiting on the user, still lists.
-  const listedHiddenProjects = new Set(
-    rows.filter((row) => row.hiddenProject && !filtered.has(row.key)).map((row) => row.projectKey),
+  // Checkouts with a row that still lists: the open thread, a thread waiting on the user, or any
+  // row of a checkout that is not hidden itself while another checkout of its project is.
+  const listedProjects = new Set(
+    listed.filter((row) => !filtered.has(row.key)).map((row) => row.projectKey),
   );
   const foldersFiltered = !options.automationsOnly && !showHiddenProjects;
   const result = {
@@ -127,7 +128,7 @@ export function useSidebarInboxThreads(input: {
       const keys = group.memberProjectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`);
       return (
         !filters.projectHidden({ keys, name: group.displayName }) ||
-        keys.some((key) => listedHiddenProjects.has(key))
+        keys.some((key) => listedProjects.has(key))
       );
     },
   };
