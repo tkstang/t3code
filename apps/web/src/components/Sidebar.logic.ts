@@ -209,6 +209,28 @@ export const animateSidebarLayoutChanges: AnimateLayoutChanges = (args) =>
 
 export type SidebarSection = ThreadListSection;
 
+/**
+ * Custom (tkstang/sidebar-attention): how the Needs Input section stands out. This is option A:
+ * waiting rows' titles go bold in their own status color (input indigo, approval amber), and a
+ * hairline closes the section. Kept in one place so another treatment, such as an indigo-tinted
+ * panel, can replace it.
+ */
+export const NEEDS_INPUT_SECTION_STYLE = {
+  /** Added to a waiting row's title, with that row's status color. */
+  waitingTitleClassName: "font-semibold",
+  /** The hairline under the section's last row. */
+  dividerClassName: "h-px bg-sidebar-border",
+} as const;
+
+/** Custom: the indigo that marks a question, as on a row's Input status. */
+export const NEEDS_INPUT_INDIGO = {
+  dot: "bg-indigo-500 dark:bg-indigo-300/90",
+  badge: "bg-indigo-500/15 text-indigo-600 dark:bg-indigo-300/15 dark:text-indigo-300",
+} as const;
+
+/** Custom: a row with an unseen completion (its green check) gets this title. */
+export const UNREAD_TITLE_CLASS_NAME = "font-semibold text-sidebar-foreground";
+
 const SIDEBAR_MARKER_PREFIX = "sidebar-marker-";
 
 export type SidebarListMarker =

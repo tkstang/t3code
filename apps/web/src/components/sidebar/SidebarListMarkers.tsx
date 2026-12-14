@@ -5,6 +5,7 @@ import { type ReactNode, useLayoutEffect } from "react";
 import { cn } from "~/lib/utils";
 import {
   animateSidebarLayoutChanges,
+  NEEDS_INPUT_SECTION_STYLE,
   sidebarMarkerId,
   type SidebarListMarker,
 } from "../Sidebar.logic";
@@ -80,13 +81,26 @@ export function SidebarDragBoundary(props: {
   label: string;
   visible: boolean;
   isDropTarget: boolean;
+  /** Custom (tkstang/sidebar-attention): the hairline closing the Needs Input section above. */
+  closesNeedsInput?: boolean;
 }) {
+  const divider = props.closesNeedsInput === true && !props.visible;
   return (
     <SortableSidebarMarker
       marker={props.marker}
       data-testid={`sidebar-${props.marker}`}
-      className={cn("pointer-events-none relative mx-0.5 -mb-px", props.visible ? "h-6" : "h-0")}
+      className={cn(
+        "pointer-events-none relative mx-0.5 -mb-px",
+        props.visible ? "h-6" : divider ? "h-3" : "h-0",
+      )}
     >
+      {divider ? (
+        <div
+          aria-hidden
+          data-custom="sidebar-needs-input-divider"
+          className={cn("absolute inset-x-2 top-1.5", NEEDS_INPUT_SECTION_STYLE.dividerClassName)}
+        />
+      ) : null}
       {props.visible ? (
         <div className="sidebar-drag-boundary-label absolute inset-x-2 top-1 flex h-4 items-center gap-2">
           <span
