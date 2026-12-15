@@ -261,7 +261,12 @@ export function SidebarSpaceBar(props: {
         {pill(ALL_SPACE_ID, `All`)}
         {store.spaces.map((space) => pill(space.id, space.name))}
         {store.automationsSpaceEnabled
-          ? pill(AUTOMATIONS_SPACE_ID, `Automations`, <CalendarClockIcon className="size-3.5" />, true)
+          ? pill(
+              AUTOMATIONS_SPACE_ID,
+              `Automations`,
+              <CalendarClockIcon className="size-3.5" />,
+              true,
+            )
           : null}
         {activeId === null ? (
           <span className="shrink-0 px-1 text-2xs text-sidebar-muted-foreground">{`Custom`}</span>
