@@ -2431,6 +2431,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     });
   };
   const checkOlder = spaceReveal.filtersGroups && olderSettledShelf.hasOlder;
+  // A group filter pages older threads on demand with no visible count, which upstream's
+  // failed check needs, so it reads the shelf's own failure (custom, tkstang/spaces-poc).
+  const olderPageFailed = checkOlder ? olderSettledShelf.failed : olderSettledFailed;
   const pageOlder =
     checkOlder && (hiddenSettledCount === 0 || renderedSettledThreads.length < settledVisibleCount);
   const hasProjectFolders = projectFolders !== null && projectFolders.length > 0;
@@ -4382,7 +4385,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           if (olderSettledShelf.loading) return;
                           olderSettledShelf.retry();
                           // A failed page was already counted when it was first asked for.
-                          if (!olderSettledFailed) {
+                          if (!olderPageFailed) {
                             if (pageOlder) olderSettledShelf.loadNext();
                             else showMoreSettled();
                           }
@@ -4393,7 +4396,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         <ChevronDownIcon aria-hidden className="size-4 shrink-0" />
                         {olderSettledShelf.loading
                           ? gt`Loading`
-                          : olderSettledFailed
+                          : olderPageFailed
                             ? gt`Could not load older threads. Retry`
                             : pageOlder
                               ? gt`Check older threads`
