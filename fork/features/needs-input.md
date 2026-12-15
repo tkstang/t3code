@@ -93,3 +93,9 @@ Upgrade checks in the combined app (standard sidebar, not project folders):
   (dec_7tjdxjpzbiox)
 - The Working shelf patch is kept on every nightly, and this branch stacks on it.
   (dec_gwfufgoovyha)
+
+## Ports
+
+Conflicts that needed judgment when the feature moved to a new nightly (`fork/dry-run.sh` prints these).
+
+- **6288** (2026-12-15), `threadList.ts` `activePlaces`: same spot as working-shelf-slots. Kept upstream's flat folder sort and this branch's `[...active, ...activeWorking]` in the order-key sort.
