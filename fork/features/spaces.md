@@ -152,3 +152,9 @@ All under `apps/web/src/`:
   fields a custom frontend adds.
 - English-only strings; the translation catalogs stay untouched and the i18n step of
   `check:changed` is the accepted failure. (dec_a5lwoosesmiv)
+
+## Ports
+
+Conflicts that needed judgment when the feature moved to a new nightly (`fork/dry-run.sh` prints these).
+
+- **6288** (2026-12-15), `Sidebar.tsx` older-Settled "Show more": upstream renamed `olderSettledShelf.failed` to `olderSettledFailed`; kept the group-filter `pageOlder` branch with the new name.
