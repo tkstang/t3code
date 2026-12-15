@@ -88,3 +88,9 @@ Upgrade checks in the combined app:
   of `check:changed` is the accepted failure. (dec_a5lwoosesmiv)
 - Needs input counts approvals, questions, subagent requests and guest messages
   only. (dec_7tjdxjpzbiox)
+
+## Ports
+
+Conflicts that needed judgment when the feature moved to a new nightly (`fork/dry-run.sh` prints these).
+
+- **6288** (2026-12-15), home-hidden, `useSidebarProjectGroups.ts`: upstream renamed `sortSidebarV2ProjectGroups` to `sortSidebarProjectGroups`; kept the shared unsorted snapshots and `sidebarProjectNameOf`.
