@@ -199,6 +199,8 @@ describe("resolveProjectFolderDot", () => {
       "input",
     );
     expect(resolveProjectFolderDot([working!, question])).toBe("input");
+    const manualStep = { ...question, pendingBackgroundTasks: [{ needsUserAction: true }] };
+    expect(resolveProjectFolderDot([quiet, manualStep] as (typeof quiet)[])).toBe("input");
     expect(resolveProjectFolderDot([approval])).toBe("attention");
     // Either order: the amber dot wins over a question beside it.
     expect(resolveProjectFolderDot([question, approval])).toBe("attention");

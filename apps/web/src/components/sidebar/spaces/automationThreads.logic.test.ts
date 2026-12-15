@@ -1,5 +1,6 @@
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
+import { resolveThreadListRowStatus } from "@t3tools/client-runtime/state/thread-status";
 
 import {
   buildAutomationTaskIndex,
@@ -198,6 +199,14 @@ describe("automationThreadNeedsUser", () => {
     expect(automationThreadNeedsUser({ ...base, pendingSubagentRequest: "approval" })).toBe(true);
     // A guest's message waits on the owner.
     expect(automationThreadNeedsUser({ ...base, pendingGuestMessageCount: 2 })).toBe(true);
+    // From 6288 a wait on a manual step (no question card) reads "action", not "input".
+    const manualStep = {
+      ...base,
+      hasPendingUserInput: true,
+      pendingBackgroundTasks: [{ needsUserAction: true }],
+    } as unknown as AutomationAttentionInput;
+    expect(resolveThreadListRowStatus(manualStep)).toBe("action");
+    expect(automationThreadNeedsUser(manualStep)).toBe(true);
   });
 
   it("keeps an unseen failure or usage limit, not one already opened", () => {
