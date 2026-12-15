@@ -38,7 +38,7 @@ export function useSidebarInboxThreads(input: {
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly isSearching: boolean;
   readonly routeThreadKey: string | null;
-  readonly spaceReveal: Pick<SpaceRouteReveal, "includes" | "revealOpenThread">;
+  readonly spaceReveal: Pick<SpaceRouteReveal, "includes">;
   /** The project's display name as the sidebar shows it, which project rules test. */
   readonly projectNamesOf: (thread: EnvironmentThreadShell) => ReadonlyArray<string>;
 }) {
@@ -110,13 +110,12 @@ export function useSidebarInboxThreads(input: {
           : ({ hiddenKeys: filtered, automationKeys: filtered } satisfies SidebarInboxHiding),
     };
   }
-  // An empty Space lists nothing; a revealed out-of-Space thread lists alone.
+  // An empty Space lists nothing. An open thread the Space leaves out lists on its own, below
+  // Needs Input (`resolveSpaceVisitor`), so it leaves its folder and group here too.
   const hiddenKeys = new Set(filtered);
   const counted = new Set(filtered);
   for (const thread of input.threads) {
     const key = threadKey(thread);
-    if (input.spaceReveal.revealOpenThread && !input.isSearching && key === input.routeThreadKey)
-      continue;
     if (!includes(thread)) {
       counted.delete(key);
       hiddenKeys.add(key);
