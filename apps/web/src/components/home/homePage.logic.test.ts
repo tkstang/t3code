@@ -131,6 +131,22 @@ describe("deriveWaitingForYou", () => {
     expect(items[0]?.since).toBe("2026-12-10T08:00:00.000Z");
   });
 
+  it("lists a thread waiting on a manual step as input, settled or not", () => {
+    const waiting = {
+      hasPendingUserInput: true,
+      pendingUserInputAt: "2026-12-10T09:00:00.000Z",
+      pendingBackgroundTasks: [{ needsUserAction: true }],
+    };
+    const items = deriveWaitingForYou(
+      [thread("step", waiting), thread("step-settled", { ...waiting, settledOverride: "settled" })],
+      { now: NOW },
+    );
+    expect(items.map((item) => [item.threadId, item.reason])).toEqual([
+      ["step", "input"],
+      ["step-settled", "input"],
+    ]);
+  });
+
   it("leaves out idle, read, archived and settled-but-not-blocking threads", () => {
     const items = deriveWaitingForYou(
       [
