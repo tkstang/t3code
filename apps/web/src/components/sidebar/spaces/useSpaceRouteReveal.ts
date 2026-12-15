@@ -6,6 +6,7 @@ import { useUiStateStore } from "~/uiStateStore";
 import {
   isEmptySpaceScope,
   resolveHeldSpaceReveal,
+  resolveRowMemberScope,
   spaceMembership,
   type SpaceRow,
   type HeldSpaceReveal,
@@ -54,7 +55,7 @@ export function useSpaceRouteReveal(input: {
     };
   }
   const projects = isEmptySpaceScope(held.appliedKeys) ? null : input.scopedProjectKeys;
-  const { includes, hasGroups, filtersGroups } = spaceMembership(held.space, spaces, projects);
+  const { includes, hasRowMembers, filtersGroups } = spaceMembership(held.space, spaces, projects);
   // Unspaced stays strictly unassigned, even when a claimed thread is open.
   const revealOpenThread = !held.space.rest;
   const reveal = resolveHeldSpaceReveal({
@@ -67,32 +68,18 @@ export function useSpaceRouteReveal(input: {
         ? null
         : `${input.routeThread.environmentId}:${input.routeThread.projectId}`,
   });
-  if (!hasGroups)
-    return {
-      ...reveal,
-      revealOpenThread,
-      includes,
-      filtersGroups,
-      acrossProjects: false,
-      widensScope: false,
-    };
-
+  const base = { ...reveal, revealOpenThread, includes, filtersGroups, widensScope: false };
+  if (!hasRowMembers) return { ...base, acrossProjects: false };
   // Restrict the partition and folder layout to known member projects, then
   // check individual rows after partitioning to preserve Working return slots.
-  const keys = new Set(reveal.scopedProjectKeys);
-  for (const thread of input.threads) {
-    if (thread.group && includes(thread)) keys.add(`${thread.environmentId}:${thread.projectId}`);
-  }
   return {
-    ...reveal,
-    revealOpenThread,
-    includes,
-    filtersGroups,
+    ...base,
     acrossProjects: true,
-    widensScope: false,
-    scopedProjectKeys: keys,
-    folderGroups: input.allProjectGroups.filter((group) =>
-      group.memberProjectRefs.some((ref) => keys.has(`${ref.environmentId}:${ref.projectId}`)),
-    ),
+    ...resolveRowMemberScope({
+      scopedProjectKeys: reveal.scopedProjectKeys,
+      threads: input.threads,
+      includes,
+      allProjectGroups: input.allProjectGroups,
+    }),
   };
 }
