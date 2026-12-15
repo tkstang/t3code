@@ -17,6 +17,7 @@ import {
   resolveEnvironmentNickname,
   resolveHeldSpaceReveal,
   resolveRowMemberScope,
+  resolveSpaceVisitor,
   resolveSpaceScopeKeys,
   spaceSelectionKeys,
   spaceListsThread,
@@ -503,6 +504,33 @@ describe("threads listed directly in a Space", () => {
     expect(
       resolveActiveSpaceId({ spaces: [withThread], selection: null }, work.projectKeys),
     ).toBeNull();
+  });
+});
+
+describe("resolveSpaceVisitor", () => {
+  const space: SidebarSpace = { id: "work", name: "Work", projectKeys: [], groupIds: ["g"] };
+  const { includes } = spaceMembership(space, [space], new Set(["env-1:work"]));
+  const outside = { environmentId: "env-1", projectId: "home", id: "t-out", group: { id: "h" } };
+  const inside = { environmentId: "env-1", projectId: "work", id: "t-in" };
+  const base = { includes, revealOpenThread: true, isSearching: false };
+
+  it("lists an open thread the held Space leaves out, whatever group it is in", () => {
+    expect(resolveSpaceVisitor({ ...base, routeThread: outside })).toBe(outside);
+  });
+
+  it("lists none for a thread the Space includes, or with no thread open", () => {
+    expect(resolveSpaceVisitor({ ...base, routeThread: inside })).toBeUndefined();
+    expect(resolveSpaceVisitor({ ...base, routeThread: undefined })).toBeUndefined();
+  });
+
+  it("lists none without a held Space, in Unspaced, or while searching", () => {
+    expect(resolveSpaceVisitor({ ...base, includes: null, routeThread: outside })).toBeUndefined();
+    expect(
+      resolveSpaceVisitor({ ...base, revealOpenThread: false, routeThread: outside }),
+    ).toBeUndefined();
+    expect(
+      resolveSpaceVisitor({ ...base, isSearching: true, routeThread: outside }),
+    ).toBeUndefined();
   });
 });
 

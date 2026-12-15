@@ -241,7 +241,9 @@ export type SidebarListMarker =
   | "pinned-divider"
   | "working-header"
   | "snoozed-header"
-  | "settled-header";
+  | "settled-header"
+  // Custom (tkstang/space-visitor): opens the held Space's out-of-Space open thread.
+  | "space-visitor";
 
 export function sidebarMarkerId(marker: SidebarListMarker): string {
   return `${SIDEBAR_MARKER_PREFIX}${marker}`;
@@ -271,10 +273,14 @@ export function sidebarListItemId(item: SidebarListItem): string {
   return item.kind === "marker" ? sidebarMarkerId(item.marker) : item.key;
 }
 
-/** The section rows list in before any marker: Needs Input when the list opens with it. */
+/**
+ * The section rows list in before any marker: Needs Input when the list opens with it, or with
+ * a Space's visitor (custom, tkstang/space-visitor), which takes no drops either.
+ */
 function firstSidebarSection(items: readonly SidebarListItem[]): SidebarSection {
   const first = items[0];
-  return first?.kind === "marker" && first.marker === "needs-input-header"
+  return first?.kind === "marker" &&
+    (first.marker === "needs-input-header" || first.marker === "space-visitor")
     ? "needsInput"
     : "pinned";
 }
@@ -342,7 +348,11 @@ export function resolveSidebarDropTarget(
   if (!active || !over || active.kind === "marker") return null;
   // Needs Input takes no drops, its heading included. Its bounds come from the list as listed:
   // the dragged block can land above the heading, where the moved list no longer opens with it.
-  if (over.kind === "marker" && over.marker === "needs-input-header") return null;
+  if (
+    over.kind === "marker" &&
+    (over.marker === "needs-input-header" || over.marker === "space-visitor")
+  )
+    return null;
   const first = firstSidebarSection(items);
   let end = activeIndex + 1;
   if (active.kind === "group") while (inGroup(items[end], active.group)) end += 1;
