@@ -157,4 +157,4 @@ All under `apps/web/src/`:
 
 Conflicts that needed judgment when the feature moved to a new nightly (`fork/dry-run.sh` prints these).
 
-- **6288** (2026-12-15), `Sidebar.tsx` older-Settled "Show more": upstream renamed `olderSettledShelf.failed` to `olderSettledFailed`; kept the group-filter `pageOlder` branch with the new name.
+- **6288** (2026-12-15), `Sidebar.tsx` older-Settled "Show more": upstream renamed `olderSettledShelf.failed` to `olderSettledFailed`; kept the group-filter `pageOlder` branch. The new flag also requires fewer listed rows than the visible count, which a group filter sets to 0, so in a group Space the button reads the shelf's own `failed` (`olderPageFailed`).
