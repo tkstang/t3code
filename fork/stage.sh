@@ -7,6 +7,7 @@ host=$1 nightly=$2
 git diff --quiet HEAD || { echo "uncommitted changes"; exit 1; }
 dist=apps/web/dist target=t3-frontends/custom-$nightly
 [[ -f $dist/index.html ]] || { echo "no build in $dist"; exit 1; }
+fork/check-build.sh $nightly || { echo "build check failed; not staged"; exit 1; }
 cat > $dist/BUILD-INFO.txt <<INFO
 Custom T3 combined build
 Branch: $(git branch --show-current)
