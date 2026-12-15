@@ -48,7 +48,13 @@ export type HomeThread = Pick<
   | "updatedAt"
   | "pullRequests"
 > &
-  ThreadSnoozeShell;
+  Omit<ThreadSnoozeShell, "source"> & {
+    /** Read for runtime requests and, since 6288, whether the latest run was quiet. */
+    readonly source?: Pick<
+      EnvironmentThreadShell["source"],
+      "pendingRuntimeRequest" | "latestRunQuiet"
+    >;
+  };
 
 /** Why a thread is on the "Waiting for you" panel, most urgent first. */
 export type WaitingReason = "approval" | "input" | "request" | "failed" | "limited" | "finished";
