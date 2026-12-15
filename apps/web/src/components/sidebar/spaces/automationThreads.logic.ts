@@ -175,8 +175,8 @@ export type AutomationAttentionInput = ThreadListRowStatusInput;
 
 /**
  * An automation thread that wants its owner stays listed while hidden. Matches the stock row
- * status that asks for the user (approval, input, a guest's request, including subagent
- * requests), plus an unseen failure or usage limit. A ready plan may stay hidden.
+ * status that asks for the user (approval, input, a manual step, a guest's request, including
+ * subagent requests), plus an unseen failure or usage limit. A ready plan may stay hidden.
  */
 export function automationThreadNeedsUser(thread: AutomationAttentionInput): boolean {
   if (thread.pendingSubagentRequest != null) return true;
@@ -184,6 +184,7 @@ export function automationThreadNeedsUser(thread: AutomationAttentionInput): boo
   return (
     status === "approval" ||
     status === "input" ||
+    status === "action" ||
     status === "request" ||
     status === "failed" ||
     status === "limited"
