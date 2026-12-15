@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { type RefObject, useEffect, useEffectEvent, useSyncExternalStore } from "react";
 
 import type { ThreadContextDropRef } from "./threadContextDrop.logic";
@@ -40,6 +40,8 @@ export interface ThreadContextDragGhost {
   readonly y: number;
   readonly title: string;
   readonly count: number;
+  readonly refs: ReadonlyArray<ScopedThreadRef>;
+  readonly folderMove?: boolean;
 }
 
 let ghost: ThreadContextDragGhost | null = null;
@@ -62,6 +64,21 @@ export function useThreadContextDragGhost(): ThreadContextDragGhost | null {
   );
 }
 
+/** Whether a drag is on, for a view that does not follow its every move. */
+export function useThreadContextDragActive(): boolean {
+  return useSyncExternalStore(
+    (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    () => ghost !== null && !ghost.folderMove,
+    () => false,
+  );
+}
+
+/** The drag as of now, its release point included, for a drop handler. */
+export const readThreadContextDragGhost = () => ghost;
+
 let overTarget: HTMLElement | null = null;
 
 function findDropTarget(point: { x: number; y: number }): HTMLElement | null {
@@ -74,7 +91,7 @@ function findDropTarget(point: { x: number; y: number }): HTMLElement | null {
 
 export function moveThreadContextDrag(
   point: { x: number; y: number },
-  label: { title: string; count: number },
+  label: Omit<ThreadContextDragGhost, "x" | "y">,
 ) {
   const target = findDropTarget(point);
   if (target !== overTarget) {
@@ -97,6 +114,8 @@ export function dropThreadContext(
 ): boolean {
   const target = findDropTarget(point);
   if (!target || threads.length === 0) return false;
+  // A release can land away from the last move; the listeners need no update this late.
+  if (ghost !== null) ghost = { ...ghost, ...point };
   target.dispatchEvent(new CustomEvent(THREAD_CONTEXT_DROP_EVENT, { detail: threads }));
   return true;
 }

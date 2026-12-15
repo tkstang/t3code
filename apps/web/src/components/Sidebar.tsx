@@ -2204,6 +2204,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       }
       moveThreadContextDragGhost(point, {
         title: folderMove.thread.title.trim() || gt`Thread`,
+        folderMove: true,
+        refs: [scopeThreadRef(folderMove.thread.environmentId, folderMove.thread.id)],
         count: 1,
       });
       return true;
@@ -2216,7 +2218,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       groupDragThreads(dragKey)[0]?.group?.name ||
       (threadRef && readThreadShell(threadRef)?.title.trim()) ||
       gt`Thread`;
-    moveThreadContextDragGhost(point, { title, count: threads.length });
+    moveThreadContextDragGhost(point, { title, count: threads.length, refs: threads });
     return true;
   };
   const dropThreadContextDrag = (point: { x: number; y: number }) => {
