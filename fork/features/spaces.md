@@ -163,3 +163,9 @@ All under `apps/web/src/`:
   fields a custom frontend adds.
 - English-only strings; the translation catalogs stay untouched and the i18n step of
   `check:changed` is the accepted failure. (dec_a5lwoosesmiv)
+
+## Ports
+
+Conflicts that needed judgment when the feature moved to a new nightly (`fork/dry-run.sh` prints these).
+
+- **6288** (2026-12-15), space-dropdown, `SidebarSpaceBar.tsx`: in this port sidebar-attention's icon-only Automations pill lands before the narrowed dot, so the pill label keeps `iconOnly ? "sr-only" : ...` next to the dot.
