@@ -298,7 +298,10 @@ import {
   useNarrowedSpace,
   useSpaceGroupChoices,
 } from "./sidebar/spaces/useSpaceNarrowing";
-import { resolveEnvironmentNickname } from "./sidebar/spaces/sidebarSpaces.logic";
+import {
+  resolveEnvironmentNickname,
+  resolveSpaceVisitor,
+} from "./sidebar/spaces/sidebarSpaces.logic";
 import { useSidebarSpacesStore } from "./sidebar/spaces/sidebarSpacesStore";
 import {
   composerDraftHasUserContent,
@@ -329,6 +332,7 @@ import {
   SidebarDragBoundary,
   SidebarSectionHeader,
   SidebarSectionPlaceholder,
+  SidebarSpaceVisitorMarker,
 } from "./sidebar/SidebarListMarkers";
 
 declare module "@tanstack/react-router" {
@@ -524,6 +528,8 @@ function useSidebarThreads(input: {
   // custom: rows the Spaces automation filter leaves out of the sections (tkstang/spaces-poc)
   readonly inboxHiding: SidebarInboxHiding | null;
   readonly filtersGroups: boolean;
+  /** Custom (tkstang/space-visitor): the open thread the held Space leaves out, listed alone. */
+  readonly spaceVisitorThread: EnvironmentThreadShell | undefined;
   readonly acrossProjects: boolean;
   readonly delegatedUnderParent: ReadonlySet<string>;
   readonly routeRowThreadKey: string | null;
@@ -695,6 +701,7 @@ function useSidebarThreads(input: {
         });
   const orderedThreads = [
     ...visibleNeedsInputThreads,
+    ...(input.spaceVisitorThread ? [input.spaceVisitorThread] : []),
     ...pinnedThreads,
     ...(projectFolders === null
       ? activeThreads
@@ -1445,11 +1452,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     scopedProjectKeys: chosenScopeProjectKeys,
     spaceProjectGroups: chosenProjectGroups,
     allProjectGroups: projectGroups,
+  });
+  // custom: an open thread the held Space leaves out lists on its own (tkstang/space-visitor)
+  const spaceVisitorThread = resolveSpaceVisitor({
+    includes: spaceReveal.includes,
+    revealOpenThread: spaceReveal.revealOpenThread,
+    isSearching: isSearchingThreads,
     routeThread:
       routeRowThreadKey === null
         ? undefined
-        : threads.find((candidate) => threadShellKey(candidate) === routeRowThreadKey),
+        : listedThreads.find((candidate) => threadShellKey(candidate) === routeRowThreadKey),
   });
+  const spaceVisitorKey = spaceVisitorThread ? threadShellKey(spaceVisitorThread) : null;
   const revealWidensScope = spaceReveal.widensScope;
   const projectScopeKeys = revealWidensScope ? [] : chosenProjectScopeKeys;
   const projectScopeKey = projectScopeKeys.length === 0 ? null : projectScopeKeys.join("\n");
@@ -1675,6 +1689,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     inboxHiding,
     filtersGroups: spaceReveal.filtersGroups,
     acrossProjects: spaceReveal.acrossProjects,
+    spaceVisitorThread,
     delegatedUnderParent,
     routeRowThreadKey,
     departingThreadKey,
@@ -2640,6 +2655,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const canShowEmptyState =
     !isSearchingThreads &&
     !hasProjectFolders &&
+    spaceVisitorKey === null &&
     needsInputThreads.length +
       pinnedThreads.length +
       activeThreads.length +
@@ -2696,6 +2712,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (
       !hasProjectFolders &&
       !checkOlder &&
+      spaceVisitorKey === null &&
       needsInputThreads.length +
         pinnedThreads.length +
         activeThreads.length +
@@ -2711,6 +2728,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (needsInputThreads.length > 0) {
       items.push({ kind: "marker", marker: "needs-input-header" });
       items.push(...rowsOf(visibleNeedsInputThreads, "needsInput"));
+    }
+    // custom: the open thread the Space leaves out, ungrouped, between Needs Input and Pinned.
+    // It takes no drops; the drop logic counts it with Needs Input (tkstang/space-visitor).
+    if (spaceVisitorKey !== null) {
+      items.push({ kind: "marker", marker: "space-visitor" });
+      items.push({ kind: "thread", key: spaceVisitorKey, section: "needsInput" });
     }
     items.push({ kind: "marker", marker: "pinned-header" });
     const pinnedRows = rowsOf(pinnedThreads, "pinned");
@@ -4485,7 +4508,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         // Folders draw active rows in their own place below.
                         if (projectFolders !== null && item.section === "active") continue;
                         if (!item.hidden)
-                          items.push(renderThreadRow(threadByKey.get(item.key)!, item.section));
+                          items.push(
+                            renderThreadRow(
+                              threadByKey.get(item.key)!,
+                              // custom: the Space's visitor draws as a plain open row (tkstang/space-visitor)
+                              item.key === spaceVisitorKey ? "active" : item.section,
+                            ),
+                          );
                         continue;
                       }
                       if (projectFolders !== null && item.marker === "active-placeholder") {
@@ -4567,6 +4596,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               label={gt({ context: "sidebar section" })`Pinned`}
                               visible={from !== null}
                               isDropTarget={dragTargetSection === "pinned"}
+                              closesNeedsInput={
+                                needsInputThreads.length > 0 && spaceVisitorKey === null
+                              }
+                            />,
+                          );
+                          break;
+                        case "space-visitor":
+                          items.push(
+                            <SidebarSpaceVisitorMarker
+                              key="space-visitor"
                               closesNeedsInput={needsInputThreads.length > 0}
                             />,
                           );

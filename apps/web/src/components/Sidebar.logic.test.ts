@@ -622,6 +622,22 @@ describe("Working shelf (beta)", () => {
       expect(resolveSidebarDropVerb("active", "needsInput")).toBeNull();
     });
 
+    it("never drops onto a Space's visitor row, and keeps it out of the pinned order", () => {
+      // Custom (tkstang/space-visitor): the open thread a held Space leaves out opens the list.
+      const visiting: readonly SidebarListItem[] = [
+        marker("space-visitor"),
+        row("v1", "needsInput"),
+        ...items,
+      ];
+      expect(resolveSidebarDropTarget(visiting, "a1", "v1")).toBeNull();
+      expect(resolveSidebarDropTarget(visiting, "a1", sidebarMarkerId("space-visitor"))).toBeNull();
+      expect(resolveSidebarDropTarget(visiting, "a2", "p1")).toMatchObject({
+        section: "pinned",
+        pinnedOrder: ["a2", "p1"],
+        activeOrder: ["a1"],
+      });
+    });
+
     describe("thread groups", () => {
       const member = (key: string, group: string, hidden = false): SidebarListItem => ({
         kind: "thread",
