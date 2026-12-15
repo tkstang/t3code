@@ -97,3 +97,9 @@ Upgrade checks in the combined app:
 - English-only strings; the translation catalogs stay untouched and the i18n step of
   `check:changed` is the accepted failure. (dec_a5lwoosesmiv) This branch adds no
   UI strings.
+
+## Ports
+
+Conflicts that needed judgment when the feature moved to a new nightly (`fork/dry-run.sh` prints these).
+
+- **6288** (2026-12-15), `threadList.ts`: upstream #55980 lists project-folder rows flat, in send order. Kept that for `sortActiveBySend` and applied it to `activePlaces`, which also holds the working rows away in the shelf. `threadList.test.ts`: upstream added a file of the same name; both suites now live in it.
