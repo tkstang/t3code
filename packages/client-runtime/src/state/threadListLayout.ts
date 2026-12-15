@@ -529,15 +529,10 @@ export function resolveProjectFolderDot(
   let hasWorking = false;
   for (const thread of threads) {
     const status = resolveThreadListRowStatus(thread);
-    // Approvals, manual actions and other requests keep the amber dot even beside a question.
-    if (
-      status === "action" ||
-      status === "approval" ||
-      status === "request" ||
-      status === "limited"
-    )
-      return "attention";
-    if (status === "input") hasInput = true;
+    // Approvals and other requests keep the amber dot even beside a question. A manual step
+    // ("action") reads indigo, like its row.
+    if (status === "approval" || status === "request" || status === "limited") return "attention";
+    if (status === "input" || status === "action") hasInput = true;
     else if (status === "failed") hasFailed = true;
     else if (status === "ready" && hasUnseenCompletion(thread)) hasUnread = true;
     else if (status === "working" || status === "preparing" || status === "waiting")
