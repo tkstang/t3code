@@ -11,12 +11,13 @@ import { isElectron } from "../../env";
 import { useClientSettings } from "../../hooks/useSettings";
 import { pullRequestLinkPanelTarget } from "../../lib/openPullRequestLink";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
-import { useProjects, useVisibleThreadShells } from "../../state/entities";
+import { useProjects, useQuietThreadShells, useVisibleThreadShells } from "../../state/entities";
 import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
 import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
 import { formatEnvironmentQueryError } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { environmentShell } from "../../state/shell";
+import { useSidebarFilteredThreadKeys } from "../sidebar/spaces/useSidebarInboxThreads";
 import { Badge } from "../ui/badge";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarInset } from "../ui/sidebar";
@@ -37,6 +38,7 @@ import {
   shellFeedState,
   summarizeFeedCoverage,
   taskFeedState,
+  listedBySidebarFilters,
   type WaitingItem,
   type WaitingReason,
 } from "./homePage.logic";
@@ -152,7 +154,11 @@ export function HomePage() {
   const openPullRequest = useOpenHomePullRequest();
   const now = useMinuteClock();
   const nowMs = Date.parse(now);
-  const threads = useVisibleThreadShells();
+  // Home lists what the sidebar's Filters list, across every Space (Thomas, 2026-12-14).
+  // The keys come from quiet shells, as in the sidebar; the panels read live ones.
+  const quietShells = useQuietThreadShells();
+  const sidebarFilteredKeys = useSidebarFilteredThreadKeys(quietShells);
+  const threads = listedBySidebarFilters(useVisibleThreadShells(), sidebarFilteredKeys);
   const projects = useProjects();
   const { environments } = useEnvironments();
   const [openOnStart, setOpenOnStart] = useState(readOpenHomeOnStart);
