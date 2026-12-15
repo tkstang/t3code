@@ -76,6 +76,31 @@ export function SidebarSectionPlaceholder(props: {
   );
 }
 
+/**
+ * Custom (tkstang/space-visitor): the gap above the open thread a held Space leaves out. While
+ * Needs Input lists, it draws the hairline that closes that section, so the row sits below it.
+ */
+export function SidebarSpaceVisitorMarker(props: { closesNeedsInput: boolean }) {
+  return (
+    <SortableSidebarMarker
+      marker="space-visitor"
+      data-testid="sidebar-space-visitor"
+      className={cn(
+        "pointer-events-none relative mx-0.5 -mb-px",
+        props.closesNeedsInput ? "h-3" : "h-0",
+      )}
+    >
+      {props.closesNeedsInput ? (
+        <div
+          aria-hidden
+          data-custom="sidebar-needs-input-divider"
+          className={cn("absolute inset-x-2 top-1.5", NEEDS_INPUT_SECTION_STYLE.dividerClassName)}
+        />
+      ) : null}
+    </SortableSidebarMarker>
+  );
+}
+
 export function SidebarDragBoundary(props: {
   marker: "pinned-header" | "pinned-divider";
   label: string;
