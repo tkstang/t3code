@@ -127,4 +127,4 @@ side alone empties the panel.
 
 Conflicts that needed judgment when the feature moved to a new nightly (`fork/dry-run.sh` prints these).
 
-- **6288** (2026-12-15), no conflict: `hasUnseenCompletion` now reads `source.latestRunQuiet`, so `HomeThread` picks it alongside `pendingRuntimeRequest`.
+- **6288** (2026-12-15), no conflict: `hasUnseenCompletion` now reads `source.latestRunQuiet`, so `HomeThread` picks it alongside `pendingRuntimeRequest`. Waiting for you lists the new `action` status (#55660, a wait on a manual step, `input` before 6288) as Input.

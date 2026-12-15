@@ -88,6 +88,8 @@ function isLive(thread: HomeThread): boolean {
  */
 function waitingReason(thread: HomeThread, status: ThreadListStatus): WaitingReason | null {
   if (status === "approval" || status === "input" || status === "request") return status;
+  // From 6288 a wait on a manual step (no question card) reads "action"; it was "input" before.
+  if (status === "action") return "input";
   if (status === "failed" || status === "limited") return status;
   if (status === "ready" && hasUnseenCompletion(thread)) return "finished";
   return null;
