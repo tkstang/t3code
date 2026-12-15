@@ -23,10 +23,9 @@ export interface SpaceRouteReveal extends HeldSpaceReveal<SidebarProjectSnapshot
 }
 
 /**
- * Upstream widens the project filter to All, and saves it, when history, a link or the palette
- * opens a thread the filter hides. While a Space is selected, keep the Space and list the open
- * thread in place instead, in its own folder in the folder layout, for as long as it stays open.
- * A narrowed Space lists as its narrowed members, as `useListedScopeKeys` scopes it.
+ * Keep the held Space where upstream widens the filter to All for a hidden open thread; the
+ * sidebar lists that thread on its own (`resolveSpaceVisitor`). A narrowed Space lists as its
+ * narrowed members, as `useListedScopeKeys` scopes it.
  */
 export function useSpaceRouteReveal(input: {
   readonly widensScope: boolean;
@@ -34,7 +33,6 @@ export function useSpaceRouteReveal(input: {
   readonly spaceProjectGroups: ReadonlyArray<SidebarProjectSnapshot>;
   readonly allProjectGroups: ReadonlyArray<SidebarProjectSnapshot>;
   readonly threads: readonly EnvironmentThreadShell[];
-  readonly routeThread: Pick<EnvironmentThreadShell, "environmentId" | "projectId"> | undefined;
 }): SpaceRouteReveal {
   const persistedScopeKeys = useUiStateStore((store) => store.sidebarProjectScopeKeys);
   const spaces = useSidebarSpacesStore((state) => state.spaces);
@@ -58,15 +56,13 @@ export function useSpaceRouteReveal(input: {
   const { includes, hasRowMembers, filtersGroups } = spaceMembership(held.space, spaces, projects);
   // Unspaced stays strictly unassigned, even when a claimed thread is open.
   const revealOpenThread = !held.space.rest;
+  // The open thread lists on its own (`resolveSpaceVisitor`), so it adds no project or folder.
   const reveal = resolveHeldSpaceReveal({
     spaceIsEmpty: projects === null,
     scopedProjectKeys: projects,
     spaceProjectGroups: input.spaceProjectGroups,
     allProjectGroups: input.allProjectGroups,
-    routeProjectKey:
-      !revealOpenThread || input.routeThread === undefined
-        ? null
-        : `${input.routeThread.environmentId}:${input.routeThread.projectId}`,
+    routeProjectKey: null,
   });
   const base = { ...reveal, revealOpenThread, includes, filtersGroups, widensScope: false };
   if (!hasRowMembers) return { ...base, acrossProjects: false };
