@@ -127,3 +127,21 @@ it("renames the right-clicked Space without activating it or losing membership",
   });
   expect(useSidebarSpacesStore.getState().selection).toBeNull();
 });
+
+it("marks a narrowed Space and re-picking its pill lists the whole Space again", async () => {
+  using state = setup();
+  await using screen = await render(state.element);
+  await screen.getByRole("button", { name: "Work" }).click();
+  await act(() =>
+    useSidebarSpacesStore
+      .getState()
+      .setNarrowing({ spaceId: "work", projectKeys: ["one"], groupIds: [] }),
+  );
+  const narrowedPill = screen.getByRole("button", { name: /^Work.*narrowed$/ });
+  await expect.element(narrowedPill).toHaveAttribute("aria-pressed", "true");
+  await narrowedPill.click();
+  expect(useSidebarSpacesStore.getState().narrowing).toBeNull();
+  await expect
+    .element(screen.getByRole("button", { name: "Work", exact: true }))
+    .toHaveAttribute("aria-pressed", "true");
+});
