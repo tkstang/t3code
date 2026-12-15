@@ -122,3 +122,9 @@ side alone empties the panel.
 - English-only strings; the translation catalogs stay untouched and the i18n step
   of `check:changed` is the accepted failure. Home reuses existing translated
   strings where the text is identical. (dec_a5lwoosesmiv)
+
+## Ports
+
+Conflicts that needed judgment when the feature moved to a new nightly (`fork/dry-run.sh` prints these).
+
+- **6288** (2026-12-15), no conflict: `hasUnseenCompletion` now reads `source.latestRunQuiet`, so `HomeThread` picks it alongside `pendingRuntimeRequest`.
