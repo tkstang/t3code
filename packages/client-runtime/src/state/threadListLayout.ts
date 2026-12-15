@@ -495,7 +495,8 @@ export function getThreadListOrderedSection(input: {
 }
 
 export type ThreadListVariant = "card" | "slim" | "folder";
-export type ProjectFolderDot = "attention" | "failed" | "unread" | "working";
+/** `input`: the attention is only questions, which read indigo like their rows (custom). */
+export type ProjectFolderDot = "attention" | "input" | "failed" | "unread" | "working";
 
 export const PROJECT_FOLDER_PREVIEW_COUNT = 6;
 
@@ -522,25 +523,35 @@ export interface ThreadListProjectFolder {
 export function resolveProjectFolderDot(
   threads: ReadonlyArray<ThreadListRowStatusInput>,
 ): ProjectFolderDot | null {
+  let hasInput = false;
   let hasFailed = false;
   let hasUnread = false;
   let hasWorking = false;
   for (const thread of threads) {
     const status = resolveThreadListRowStatus(thread);
+    // Approvals, manual actions and other requests keep the amber dot even beside a question.
     if (
-      status === "input" ||
       status === "action" ||
       status === "approval" ||
       status === "request" ||
       status === "limited"
     )
       return "attention";
-    if (status === "failed") hasFailed = true;
+    if (status === "input") hasInput = true;
+    else if (status === "failed") hasFailed = true;
     else if (status === "ready" && hasUnseenCompletion(thread)) hasUnread = true;
     else if (status === "working" || status === "preparing" || status === "waiting")
       hasWorking = true;
   }
-  return hasFailed ? "failed" : hasWorking ? "working" : hasUnread ? "unread" : null;
+  return hasInput
+    ? "input"
+    : hasFailed
+      ? "failed"
+      : hasWorking
+        ? "working"
+        : hasUnread
+          ? "unread"
+          : null;
 }
 
 /** Group active threads into boring-mode project folders and slice each folder's preview. */

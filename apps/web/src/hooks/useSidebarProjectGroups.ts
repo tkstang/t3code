@@ -6,12 +6,18 @@ import {
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
+import { resolveEnvironmentNickname } from "../components/sidebar/spaces/sidebarSpaces.logic";
+import { useSidebarSpacesStore } from "../components/sidebar/spaces/sidebarSpacesStore";
 import { useEnvironmentIdentities, usePrimaryEnvironmentId } from "../state/environments";
 import { useDelegatedUnderParent, useProjects, useQuietThreadShells } from "../state/entities";
 import { legacyProjectCwdPreferenceKey, useUiStateStore } from "../uiStateStore";
 import { useClientSettings } from "./useSettings";
 
-export function useSidebarProjectGroups() {
+/**
+ * `environmentNicknames`: label environments with their sidebar-only nicknames (custom,
+ * tkstang/sidebar-attention). Only the sidebar itself sets it; settings and pickers keep real names.
+ */
+export function useSidebarProjectGroups(options: { readonly environmentNicknames?: boolean } = {}) {
   const projects = useProjects();
   // Activity order lags a running thread's streaming ticks until its next
   // real change; reading every tick re-rendered the whole sidebar with it.
@@ -22,6 +28,7 @@ export function useSidebarProjectGroups() {
   const groupingSettings = useClientSettings(selectProjectGroupingSettings);
   const environments = useEnvironmentIdentities();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const nicknames = useSidebarSpacesStore((state) => state.environmentNicknames);
   const resolve = useMessages();
   const orderedProjects = orderItemsByPreferredIds({
     items: projects,
@@ -33,7 +40,15 @@ export function useSidebarProjectGroups() {
     ],
   });
   const labels = new Map(
-    environments.map((environment) => [environment.environmentId, environment.label] as const),
+    environments.map(
+      (environment) =>
+        [
+          environment.environmentId,
+          options.environmentNicknames
+            ? resolveEnvironmentNickname(nicknames, environment.environmentId, environment.label)
+            : environment.label,
+        ] as const,
+    ),
   );
   const unsortedGroups = buildSidebarProjectSnapshots(
     {
