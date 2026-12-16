@@ -1,5 +1,6 @@
 #!/bin/zsh
-# Copies apps/web/dist to ~/t3-frontends/custom-<nightly> on <ssh-host>, beside the build in use.
+# Copies apps/web/dist to ~/t3-frontends/custom-<nightly> on <ssh-host>, beside the build in use,
+# then removes builds older than the three newest nightlies and all but the newest backup.
 set -e
 cd "${0:A:h}/.."
 host=$1 nightly=$2
@@ -21,3 +22,13 @@ rsync -a $dist/ $host:$target/
 differences=$(rsync -anci --delete $dist/ $host:$target/ | wc -l | tr -d ' ')
 echo "staged $host:~/$target, $differences differences from the build"
 [[ $differences == 0 ]]
+# Keep the builds for the three newest nightlies and the newest backup; remove older custom-* folders.
+ssh $host zsh -s <<'PRUNE'
+cd ~/t3-frontends || exit 0
+builds=(custom-<->(/N)) backups=(custom-<->-backup-*(/Nom))
+nightlies=(${(nO)builds#custom-})
+old=(${nightlies[4,-1]/#/custom-} ${backups[2,-1]})
+(( ${#old} )) || exit 0
+rm -rf -- $old
+echo "removed older builds: $old"
+PRUNE
