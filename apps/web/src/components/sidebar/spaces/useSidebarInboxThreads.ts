@@ -2,7 +2,7 @@ import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environ
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentId } from "@t3tools/contracts";
 
-import { useSidebarProjectNameOf } from "~/hooks/useSidebarProjectGroups";
+import { useSidebarProjectNamesOf } from "~/hooks/useSidebarProjectGroups";
 import { useUiStateStore } from "~/uiStateStore";
 
 import {
@@ -40,7 +40,7 @@ export function useSidebarInboxThreads(input: {
   readonly routeThreadKey: string | null;
   readonly spaceReveal: Pick<SpaceRouteReveal, "includes" | "revealOpenThread">;
   /** The project's display name as the sidebar shows it, which project rules test. */
-  readonly projectNameOf: (thread: EnvironmentThreadShell) => string | null;
+  readonly projectNamesOf: (thread: EnvironmentThreadShell) => ReadonlyArray<string>;
 }) {
   const automationsSpaceEnabled = useSidebarSpacesStore((state) => state.automationsSpaceEnabled);
   const selection = useSidebarSpacesStore((state) => state.selection);
@@ -131,7 +131,7 @@ export function useSidebarInboxThreads(input: {
 /** The compiled hidden rules and Filters toggles, and every thread described for them. */
 function useSidebarFilterRows(input: {
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
-  readonly projectNameOf: (thread: EnvironmentThreadShell) => string | null;
+  readonly projectNamesOf: (thread: EnvironmentThreadShell) => ReadonlyArray<string>;
 }) {
   const hiddenRules = useSidebarSpacesStore((state) => state.hiddenRules);
   const hiddenProjectKeys = useSidebarSpacesStore((state) => state.hiddenProjectKeys);
@@ -147,7 +147,7 @@ function useSidebarFilterRows(input: {
   const rows = describeSidebarFilterRows(input.threads, {
     classify: filters.classify,
     automationKeys,
-    projectNameOf: input.projectNameOf,
+    projectNamesOf: input.projectNamesOf,
   });
   const toggles: SidebarFilterToggles = { showHiddenProjects, showHiddenThreads, showAutomations };
   return { filters, rows, toggles };
@@ -160,7 +160,7 @@ function useSidebarFilterRows(input: {
 export function useSidebarFilteredThreadKeys(
   threads: ReadonlyArray<EnvironmentThreadShell>,
 ): ReadonlySet<string> {
-  const projectNameOf = useSidebarProjectNameOf();
-  const { rows, toggles } = useSidebarFilterRows({ threads, projectNameOf });
+  const projectNamesOf = useSidebarProjectNamesOf();
+  const { rows, toggles } = useSidebarFilterRows({ threads, projectNamesOf });
   return resolveSpacelessFilteredKeys(rows, toggles);
 }

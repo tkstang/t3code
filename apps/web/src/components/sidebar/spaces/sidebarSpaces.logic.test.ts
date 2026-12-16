@@ -435,7 +435,7 @@ describe("hidden rules", () => {
   const subject = (overrides: Partial<HiddenFilterSubject> = {}): HiddenFilterSubject => ({
     key: "env-1:t1",
     projectKey: "env-1:p1",
-    projectName: "app",
+    projectNames: ["app"],
     title: "Fix login",
     ...overrides,
   });
@@ -475,7 +475,7 @@ describe("hidden rules", () => {
 
   it("a project rule tests the project name and a thread rule the title", () => {
     const f = filters([rule({ target: "project", pattern: "^\\[FP\\b" })]);
-    expect(f.classify(subject({ projectName: "[FP] nightly" }))).toEqual({
+    expect(f.classify(subject({ projectNames: ["[FP] nightly"] }))).toEqual({
       ...none,
       hiddenProject: true,
     });
@@ -483,9 +483,18 @@ describe("hidden rules", () => {
     expect(f.projectHidden({ keys: ["env-2:p9"], name: "[FP] nightly" })).toBe(true);
   });
 
+  it("a project rule matches any name the project shows under", () => {
+    // A subfolder project's rows show its own title; its folder shows the repository's name.
+    const names = { projectNames: ["acme", "web"] };
+    const own = filters([rule({ target: "project", pattern: "^web$" })]);
+    const repository = filters([rule({ target: "project", pattern: "^acme$" })]);
+    expect(own.classify(subject(names)).hiddenProject).toBe(true);
+    expect(repository.classify(subject(names)).hiddenProject).toBe(true);
+  });
+
   it("explicit hides go by id, so a rename keeps them hidden", () => {
     const f = filters([], { projects: ["env-1:p1"], threads: ["env-1:t2"] });
-    expect(f.classify(subject({ projectName: "renamed" })).hiddenProject).toBe(true);
+    expect(f.classify(subject({ projectNames: ["renamed"] })).hiddenProject).toBe(true);
     expect(f.classify(subject({ key: "env-1:t2", title: "renamed" })).hiddenThread).toBe(true);
     expect(f.projectHidden({ keys: ["env-2:p1", "env-1:p1"], name: "app" })).toBe(true);
     expect(f.projectHidden({ keys: ["env-2:p1"], name: "app" })).toBe(false);
@@ -497,7 +506,7 @@ describe("hidden rules", () => {
       rule({ id: "p", target: "project", pattern: "^bots$", action: "automation" }),
     ]);
     expect(f.classify(subject({ title: "[Grok] daily" }))).toEqual({ ...none, automation: true });
-    expect(f.classify(subject({ projectName: "bots" }))).toEqual({ ...none, automation: true });
+    expect(f.classify(subject({ projectNames: ["bots"] }))).toEqual({ ...none, automation: true });
     expect(f.projectHidden({ keys: [], name: "bots" })).toBe(false);
   });
 

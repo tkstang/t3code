@@ -536,8 +536,11 @@ export interface HiddenFilterSubject {
   readonly key: string;
   /** `${environmentId}:${projectId}`. */
   readonly projectKey: string;
-  /** The project's display name, as the sidebar shows it. */
-  readonly projectName: string | null;
+  /**
+   * The names the sidebar shows the project under: its folder's name and, for a subfolder of a
+   * repository folder, the project's own title, which its thread rows show.
+   */
+  readonly projectNames: ReadonlyArray<string>;
   readonly title: string;
 }
 
@@ -568,11 +571,12 @@ export function compileHiddenFilters(
       project.keys.some((key) => projectKeys.has(key)) || matches("project", "hide", project.name),
     classify: (subject: HiddenFilterSubject): HiddenClassification => ({
       hiddenProject:
-        projectKeys.has(subject.projectKey) || matches("project", "hide", subject.projectName),
+        projectKeys.has(subject.projectKey) ||
+        subject.projectNames.some((name) => matches("project", "hide", name)),
       hiddenThread: threadKeys.has(subject.key) || matches("thread", "hide", subject.title),
       automation:
         matches("thread", "automation", subject.title) ||
-        matches("project", "automation", subject.projectName),
+        subject.projectNames.some((name) => matches("project", "automation", name)),
     }),
   };
 }
