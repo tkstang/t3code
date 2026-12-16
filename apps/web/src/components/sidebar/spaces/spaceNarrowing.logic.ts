@@ -147,7 +147,8 @@ export function threadGroupChoices(
 
 /** The Space limited to its narrowed members, which the sidebar lists in its place. */
 export function narrowedSpace(space: SidebarSpace, narrowing: SpaceNarrowing): SidebarSpace {
-  const { groupIds: _groupIds, ...rest } = space;
+  // Narrowing names projects and groups only, so a narrowed Space lists no single threads.
+  const { groupIds: _groupIds, threadKeys: _threadKeys, ...rest } = space;
   return {
     ...rest,
     projectKeys: [...narrowing.projectKeys],
