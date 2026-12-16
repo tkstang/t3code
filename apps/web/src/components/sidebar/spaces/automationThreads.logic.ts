@@ -281,8 +281,8 @@ export function describeSidebarFilterRows<T extends SidebarFilterShell>(
   input: {
     readonly classify: (subject: HiddenFilterSubject) => HiddenClassification;
     readonly automationKeys: ReadonlySet<string>;
-    /** The project's display name as the sidebar shows it, which project rules test. */
-    readonly projectNameOf: (thread: T) => string | null;
+    /** The names the sidebar shows the thread's project under, which project rules test. */
+    readonly projectNamesOf: (thread: T) => ReadonlyArray<string>;
   },
 ): SidebarFilterRow[] {
   return threads.map((thread) => {
@@ -291,7 +291,7 @@ export function describeSidebarFilterRows<T extends SidebarFilterShell>(
     const classified = input.classify({
       key,
       projectKey,
-      projectName: input.projectNameOf(thread),
+      projectNames: input.projectNamesOf(thread),
       title: thread.title,
     });
     return {

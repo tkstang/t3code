@@ -604,7 +604,7 @@ describe("listedBySidebarFilters", () => {
   const rows = describeSidebarFilterRows(threads, {
     classify: filters.classify,
     automationKeys: new Set(["env-a:automation-pr", "env-a:pinned-automation-pr"]),
-    projectNameOf: () => null,
+    projectNamesOf: () => [],
   });
   const listed = (toggles: Partial<SidebarFilterToggles> = {}) =>
     listedBySidebarFilters(
