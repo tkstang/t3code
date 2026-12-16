@@ -1,0 +1,207 @@
+// Custom (tkstang/space-window): a Space in its own window. See fork/features/space-window.md.
+import type { ScopedThreadRef } from "@t3tools/contracts";
+import { isMacPlatform } from "@t3tools/shared/keybindings";
+import { create } from "zustand";
+
+import {
+  createPopoutContainer,
+  makeNodesWithThisDocument,
+  mirrorDocumentStyles,
+  registerFocusedSpaceWindowReader,
+  stylesLoaded,
+  useThreadPopoutStore,
+} from "./threadPopoutStore";
+
+export interface SpaceWindow {
+  readonly spaceId: string;
+  /** The window's name, which is how the desktop app finds it. */
+  readonly name: string;
+  readonly window: Window;
+  /** Where React draws the Space's sidebar and chat. */
+  readonly root: HTMLElement;
+  /** Where the window's menus, popovers, tooltips and dialogs mount. */
+  readonly popups: HTMLElement;
+  /** The chat, which `openSpaceWindow` loads before it lists the window. */
+  readonly ChatView: typeof import("./components/ChatView").default;
+  /** Stops mirroring this page's styles and window state into the window. */
+  readonly stop: () => void;
+}
+
+/**
+ * Spaces shown in their own window, drawn by this page like a thread pop-out: one fixed Space's
+ * sidebar and the thread opened from it. One window per Space; none is remembered or restored.
+ */
+export const useSpaceWindowStore = create<{
+  readonly windows: ReadonlyArray<SpaceWindow>;
+  /** The thread each window shows, by Space id. Kept apart so a window's entry stays the same. */
+  readonly openThreads: Readonly<Record<string, ScopedThreadRef>>;
+  /** The Space window the user last worked in; null when that is another window. */
+  readonly workingSpaceId: string | null;
+}>(() => ({ windows: [], openThreads: {}, workingSpaceId: null }));
+
+// A closing window keeps its name for a moment, so each window gets a fresh one.
+let openedWindows = 0;
+const opening = new Set<string>();
+const cancelPendingOpens = new Set<() => void>();
+
+function findSpaceWindow(spaceId: string): SpaceWindow | undefined {
+  return useSpaceWindowStore.getState().windows.find((entry) => entry.spaceId === spaceId);
+}
+
+/** The Space window that has the keyboard, if one does. */
+export function focusedSpaceWindow(): SpaceWindow | undefined {
+  return useSpaceWindowStore.getState().windows.find((entry) => entry.window.document.hasFocus());
+}
+
+/** The Space window the user last worked in, if that is one. */
+export function workingSpaceWindow(): SpaceWindow | undefined {
+  const { windows, workingSpaceId } = useSpaceWindowStore.getState();
+  return windows.find((entry) => entry.spaceId === workingSpaceId);
+}
+
+// The clipboard of the window with the keyboard, which `focusedClipboard` serves.
+registerFocusedSpaceWindowReader(() => focusedSpaceWindow()?.window);
+
+/** Raises the Space's window, and says whether it has one. */
+export function revealSpaceWindow(spaceId: string): boolean {
+  const entry = findSpaceWindow(spaceId);
+  if (entry) void window.desktopBridge?.revealThreadPopout(entry.name);
+  return entry !== undefined;
+}
+
+/** Shows the thread in the Space's window; null shows the empty state. */
+export function setSpaceWindowThread(spaceId: string, threadRef: ScopedThreadRef | null): void {
+  if (findSpaceWindow(spaceId) === undefined) return;
+  useSpaceWindowStore.setState((state) => {
+    const { [spaceId]: _previous, ...rest } = state.openThreads;
+    return { openThreads: threadRef === null ? rest : { ...rest, [spaceId]: threadRef } };
+  });
+}
+
+// The working window is one of three kinds: the main window, a thread pop-out or a Space window.
+// Focus in either of the others clears this store's claim; focus here clears the pop-outs'.
+let watchingOtherWindows = false;
+function watchOtherWindows(): void {
+  if (watchingOtherWindows) return;
+  watchingOtherWindows = true;
+  window.addEventListener("focus", () => useSpaceWindowStore.setState({ workingSpaceId: null }));
+  useThreadPopoutStore.subscribe((state) => {
+    if (state.workingKey === null || useSpaceWindowStore.getState().workingSpaceId === null) return;
+    useSpaceWindowStore.setState({ workingSpaceId: null });
+  });
+}
+
+function markWorking(spaceId: string): void {
+  if (useThreadPopoutStore.getState().workingKey !== null) {
+    useThreadPopoutStore.setState({ workingKey: null });
+  }
+  useSpaceWindowStore.setState({ workingSpaceId: spaceId });
+}
+
+const MACOS_WINDOW_BUTTONS_INSET = "var(--desktop-window-controls-inset, 90px)";
+
+/**
+ * Leaves room for the macOS window buttons at the sidebar's top left, as the main window's layout
+ * does, except in full screen. The desktop app reports a pop-out's full screen state by name.
+ */
+function trackWindowControlsInset(child: Document, name: string): () => void {
+  if (!isMacPlatform(navigator.platform)) return () => {};
+  const setInset = (fullscreen: boolean) =>
+    child.body.style.setProperty(
+      "--workspace-controls-left",
+      fullscreen ? "0px" : MACOS_WINDOW_BUTTONS_INSET,
+    );
+  setInset(false);
+  const onChange = window.desktopBridge?.onWindowFullscreenStateChange;
+  if (typeof onChange !== "function") return () => {};
+  return onChange(setInset, name);
+}
+
+/**
+ * Opens the Space in its own window, or raises the one it already has. False when the window
+ * could not be made. `loadChat` imports the chat, as `openThreadPopout`'s caller does.
+ */
+export async function openSpaceWindow(
+  spaceId: string,
+  loadChat: () => Promise<typeof import("./components/threadPopoutChat")>,
+): Promise<boolean> {
+  if (revealSpaceWindow(spaceId)) return true;
+  if (opening.has(spaceId)) return true;
+  opening.add(spaceId);
+  let cancelled = false;
+  let pending: { readonly window: Window; readonly stop: () => void } | null = null;
+  const cancel = () => {
+    cancelled = true;
+    pending?.window.close();
+  };
+  cancelPendingOpens.add(cancel);
+  try {
+    openedWindows += 1;
+    const name = `t3-space-window:${openedWindows}`;
+    await window.desktopBridge?.allowThreadPopout(name);
+    if (cancelled) return true;
+    const child = window.open("about:blank", name, "popup");
+    if (child === null) return false;
+    makeNodesWithThisDocument(child.document);
+    const stopMirroringStyles = mirrorDocumentStyles(child.document);
+    // Subscribes in the same task as `window.open`, ahead of the desktop app's first report.
+    const stopTrackingInset = trackWindowControlsInset(child.document, name);
+    const stop = () => {
+      stopMirroringStyles();
+      stopTrackingInset();
+    };
+    pending = { window: child, stop };
+    const closed = new Promise<"closed">((resolve) => {
+      child.addEventListener("pagehide", () => resolve("closed"), { once: true });
+    });
+    const ready = await Promise.race([
+      Promise.all([loadChat(), stylesLoaded(child.document)]),
+      closed,
+    ]);
+    if (ready === "closed" || cancelled || child.closed) return true;
+    ready[0].ensurePierreIconSprite(child.document);
+    const entry: SpaceWindow = {
+      spaceId,
+      name,
+      window: child,
+      root: createPopoutContainer(child.document),
+      popups: createPopoutContainer(child.document),
+      ChatView: ready[0].ChatView,
+      stop,
+    };
+    child.addEventListener("pagehide", () => closeSpaceWindow(spaceId));
+    watchOtherWindows();
+    child.addEventListener("focus", () => markWorking(spaceId));
+    useSpaceWindowStore.setState((state) => ({ windows: [...state.windows, entry] }));
+    if (child.document.hasFocus()) markWorking(spaceId);
+    pending = null;
+    return true;
+  } finally {
+    pending?.stop();
+    pending?.window.close();
+    opening.delete(spaceId);
+    cancelPendingOpens.delete(cancel);
+  }
+}
+
+/** Closes the Space's window. The main window is unaffected. */
+export function closeSpaceWindow(spaceId: string): void {
+  const entry = findSpaceWindow(spaceId);
+  if (!entry) return;
+  useSpaceWindowStore.setState((state) => {
+    const { [spaceId]: _thread, ...openThreads } = state.openThreads;
+    return {
+      windows: state.windows.filter((candidate) => candidate !== entry),
+      openThreads,
+      workingSpaceId: state.workingSpaceId === spaceId ? null : state.workingSpaceId,
+    };
+  });
+  entry.stop();
+  entry.window.close();
+}
+
+/** Closes every Space window, and stops any still opening. */
+export function closeAllSpaceWindows(): void {
+  for (const cancel of cancelPendingOpens) cancel();
+  for (const entry of useSpaceWindowStore.getState().windows) closeSpaceWindow(entry.spaceId);
+}

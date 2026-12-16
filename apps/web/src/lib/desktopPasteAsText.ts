@@ -1,6 +1,6 @@
 import type { DesktopBridge } from "@t3tools/contracts";
 
-import { focusedThreadPopout } from "../threadPopoutStore";
+import { focusedPopoutSurface } from "../popoutSurface";
 
 export const DESKTOP_PASTE_AS_TEXT_EVENT = "t3:paste-as-text";
 
@@ -17,7 +17,7 @@ export function installDesktopPasteAsText(
 ): (() => void) | undefined {
   return bridge?.onMenuAction((action) => {
     if (action !== "paste-as-text") return;
-    const popout = focusedThreadPopout();
+    const popout = focusedPopoutSurface(); // custom: Space windows too (tkstang/space-window)
     const focused = popout
       ? (popout.window.document.activeElement ?? popout.window)
       : (document.activeElement ?? target);
