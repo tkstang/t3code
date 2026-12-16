@@ -27,7 +27,7 @@ export interface AutomationKeysAtomSources {
 }
 
 /**
- * Keys are `rowEnvironmentIds \u0001 connectedEnvironmentIds \u0001 includeAgentLaunched`. Each host's
+ * Keys are `rowEnvironmentIds \u0001 connectedEnvironmentIds`. Each host's
  * last task index is held by the family, not by one key's atom: a host that disconnects
  * changes the key, and its rows, still listed, must keep their classification.
  */
@@ -41,11 +41,7 @@ export function makeAutomationKeysAtomFamily(sources: AutomationKeysAtomSources)
     ),
   );
   return Atom.family((key: string) => {
-    const [rowKey, connectedKey, includeAgentLaunched] = key.split(AUTOMATION_KEYS_SEPARATOR) as [
-      string,
-      string,
-      string,
-    ];
+    const [rowKey, connectedKey] = key.split(AUTOMATION_KEYS_SEPARATOR) as [string, string];
     let previous: ReadonlySet<string> = NO_KEYS;
     return Atom.make((get): ReadonlySet<string> => {
       if (rowKey === "") return NO_KEYS;
@@ -67,7 +63,6 @@ export function makeAutomationKeysAtomFamily(sources: AutomationKeysAtomSources)
           threads: get(sources.threads(environmentId)),
           index: lastIndexByEnvironment.get(environmentId) ?? EMPTY_AUTOMATION_TASK_INDEX,
         })),
-        { includeAgentLaunched: includeAgentLaunched === "1" },
       );
       // Keep identity across streaming ticks so the sidebar does not re-filter for nothing.
       if (next.size === previous.size && [...next].every((k) => previous.has(k))) return previous;

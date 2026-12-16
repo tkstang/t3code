@@ -4,10 +4,16 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   ALL_SPACE_ID,
+  AUTOMATIONS_SPACE_ID,
+  compileHiddenFilters,
+  compileHiddenRule,
+  countSpaceNeedsInput,
+  escapeRegExp,
   INITIAL_SWIPE_TRACKER,
   makeSpaceId,
   planSpaceSync,
   resolveActiveSpaceId,
+  resolveEnvironmentNickname,
   resolveHeldSpaceReveal,
   resolveSpaceScopeKeys,
   spaceSelectionKeys,
@@ -15,6 +21,8 @@ import {
   sanitizeSidebarSpacesState,
   stepSpace,
   trackSwipe,
+  type HiddenFilterSubject,
+  type HiddenRule,
   type SidebarSpace,
   type SwipeTracker,
 } from "./sidebarSpaces.logic";
@@ -104,6 +112,19 @@ describe("stepSpace", () => {
     expect(stepSpace(spaces, ALL_SPACE_ID, -1)).toBeNull();
   });
 
+  it("Automations comes last when it is on", () => {
+    expect(stepSpace(spaces, "personal", 1, true)).toBe(AUTOMATIONS_SPACE_ID);
+    expect(stepSpace(spaces, AUTOMATIONS_SPACE_ID, -1, true)).toBe("personal");
+    expect(stepSpace(spaces, AUTOMATIONS_SPACE_ID, 1, true)).toBeNull();
+    const selection = { spaceId: AUTOMATIONS_SPACE_ID, appliedKeys: [] };
+    expect(resolveActiveSpaceId({ spaces, selection }, [])).toBe(AUTOMATIONS_SPACE_ID);
+    // Off, or with a project filter picked by hand, it is no longer the active pill.
+    expect(resolveActiveSpaceId({ spaces, selection, automationsSpaceEnabled: false }, [])).toBe(
+      ALL_SPACE_ID,
+    );
+    expect(resolveActiveSpaceId({ spaces, selection }, ["github.com/me/site"])).toBeNull();
+  });
+
   it("a custom filter steps back to All or forward to the first Space", () => {
     expect(stepSpace(spaces, null, -1)).toBe(ALL_SPACE_ID);
     expect(stepSpace(spaces, null, 1)).toBe("work");
@@ -124,8 +145,47 @@ describe("sanitizeSidebarSpacesState", () => {
     });
     expect(state.spaces).toEqual([{ id: "work", name: "Work", projectKeys: ["a"] }]);
     expect(state.selection).toBeNull();
-    expect(state.automationFilter).toBe("show");
+    expect(state.showAutomations).toBe(false);
     expect(state.swipeEnabled).toBe(false);
+  });
+
+  it("migrates the old automation filter and keeps a valid rule set", () => {
+    expect(sanitizeSidebarSpacesState({ automationFilter: "show" }).showAutomations).toBe(true);
+    expect(sanitizeSidebarSpacesState({ automationFilter: "hide" }).showAutomations).toBe(false);
+    expect(sanitizeSidebarSpacesState({ automationFilter: "only" }).showAutomations).toBe(false);
+    expect(
+      sanitizeSidebarSpacesState({ automationFilter: "show", showAutomations: false })
+        .showAutomations,
+    ).toBe(false);
+    const state = sanitizeSidebarSpacesState({
+      hiddenRules: [
+        { id: "a", pattern: "^\\[FP", target: "project" },
+        { id: "a", pattern: "duplicate" },
+        { id: "b" },
+        { id: "c", pattern: "x", action: "automation", enabled: false, caseSensitive: true },
+      ],
+      selection: { spaceId: AUTOMATIONS_SPACE_ID, appliedKeys: [] },
+    });
+    expect(state.hiddenRules).toEqual([
+      {
+        id: "a",
+        target: "project",
+        pattern: "^\\[FP",
+        caseSensitive: false,
+        enabled: true,
+        action: "hide",
+      },
+      {
+        id: "c",
+        target: "thread",
+        pattern: "x",
+        caseSensitive: true,
+        enabled: false,
+        action: "automation",
+      },
+    ]);
+    expect(state.selection?.spaceId).toBe(AUTOMATIONS_SPACE_ID);
+    expect(state.automationsSpaceEnabled).toBe(true);
   });
 });
 
@@ -289,4 +349,161 @@ it("keeps group membership across hosts and reload without claiming sibling thre
   const only = spaceMembership({ ...saved[0]!, projectKeys: [] }, saved, null);
   expect(only.includes(member)).toBe(true);
   expect(only.includes(sibling)).toBe(false);
+});
+
+describe("environment nicknames", () => {
+  it("a blank nickname keeps the real label; a stored one is trimmed", () => {
+    const { environmentNicknames } = sanitizeSidebarSpacesState({
+      environmentNicknames: { a: "  Studio  ", b: "   ", c: 3 },
+    });
+    expect(environmentNicknames).toEqual({ a: "Studio" });
+    expect(resolveEnvironmentNickname(environmentNicknames, "a", "tstang-studio")).toBe("Studio");
+    expect(resolveEnvironmentNickname(environmentNicknames, "b", "laptop")).toBe("laptop");
+    expect(resolveEnvironmentNickname({ b: " " }, "b", "laptop")).toBe("laptop");
+  });
+});
+
+describe("countSpaceNeedsInput", () => {
+  const members: Record<string, string[]> = {
+    "github.com/acme/app": ["env-1:app", "env-2:app"],
+    "github.com/me/site": ["env-1:site"],
+  };
+  const row = (key: string, projectId: string, group: { id: string } | null = null) => ({
+    key,
+    environmentId: "env-1",
+    projectId,
+    group,
+  });
+
+  it("counts each thread where its Space's view lists it, without filtered rows", () => {
+    const grouped: SidebarSpace = { ...work, groupIds: ["g"] };
+    const counts = countSpaceNeedsInput({
+      spaces: [grouped, personal],
+      pickableKeys: Object.keys(members),
+      memberProjectKeys: (key) => members[key] ?? [],
+      threads: [
+        row("a", "app"),
+        row("b", "site"),
+        // A group member counts in the group's Space, not the rest Space that lists its project.
+        row("c", "site", { id: "g" }),
+        row("hidden", "app"),
+      ],
+      hiddenKeys: new Set(["hidden"]),
+    });
+    expect([...counts]).toEqual([
+      ["work", 2],
+      ["personal", 1],
+    ]);
+  });
+
+  it("the Automations pill counts waiting automations across projects, filtered or not", () => {
+    const counts = countSpaceNeedsInput({
+      spaces: [work],
+      pickableKeys: Object.keys(members),
+      memberProjectKeys: (key) => members[key] ?? [],
+      threads: [row("a", "app"), row("run", "site"), row("hidden-run", "site")],
+      hiddenKeys: new Set(["hidden-run"]),
+      automationKeys: new Set(["run", "hidden-run"]),
+    });
+    expect(counts.get(AUTOMATIONS_SPACE_ID)).toBe(2);
+    expect(counts.get("work")).toBe(1);
+  });
+
+  it("an empty Space counts nothing", () => {
+    const counts = countSpaceNeedsInput({
+      spaces: [work, personal],
+      pickableKeys: ["github.com/acme/app"],
+      memberProjectKeys: (key) => members[key] ?? [],
+      threads: [row("a", "app"), row("b", "site")],
+      hiddenKeys: new Set(),
+    });
+    expect(counts.get("personal")).toBe(0);
+    expect(counts.get("work")).toBe(1);
+  });
+});
+
+describe("hidden rules", () => {
+  const rule = (overrides: Partial<HiddenRule>): HiddenRule => ({
+    id: "r",
+    target: "thread",
+    pattern: "",
+    caseSensitive: false,
+    enabled: true,
+    action: "hide",
+    ...overrides,
+  });
+  const subject = (overrides: Partial<HiddenFilterSubject> = {}): HiddenFilterSubject => ({
+    key: "env-1:t1",
+    projectKey: "env-1:p1",
+    projectName: "app",
+    title: "Fix login",
+    ...overrides,
+  });
+  const filters = (
+    hiddenRules: HiddenRule[],
+    explicit: { projects?: string[]; threads?: string[] } = {},
+  ) =>
+    compileHiddenFilters({
+      hiddenRules,
+      hiddenProjectKeys: explicit.projects ?? [],
+      hiddenThreadKeys: explicit.threads ?? [],
+    });
+  const none = { hiddenProject: false, hiddenThread: false, automation: false };
+
+  it("an invalid pattern is inert and says why; an empty one is inert", () => {
+    expect(compileHiddenRule({ pattern: "^[Meta", caseSensitive: false })).toMatchObject({
+      regex: null,
+      error: expect.any(String),
+    });
+    expect(compileHiddenRule({ pattern: "", caseSensitive: false })).toEqual({
+      regex: null,
+      error: null,
+    });
+    const f = filters([rule({ pattern: "^[Meta" }), rule({ id: "e", pattern: "" })]);
+    expect(f.classify(subject({ title: "[Meta] notes" }))).toEqual(none);
+  });
+
+  it("matches case-insensitively unless Aa is on, and skips disabled rules", () => {
+    expect(filters([rule({ pattern: "^fix" })]).classify(subject()).hiddenThread).toBe(true);
+    expect(
+      filters([rule({ pattern: "^fix", caseSensitive: true })]).classify(subject()).hiddenThread,
+    ).toBe(false);
+    expect(
+      filters([rule({ pattern: "^Fix", enabled: false })]).classify(subject()).hiddenThread,
+    ).toBe(false);
+  });
+
+  it("a project rule tests the project name and a thread rule the title", () => {
+    const f = filters([rule({ target: "project", pattern: "^\\[FP\\b" })]);
+    expect(f.classify(subject({ projectName: "[FP] nightly" }))).toEqual({
+      ...none,
+      hiddenProject: true,
+    });
+    expect(f.classify(subject({ title: "[FP] nightly" }))).toEqual(none);
+    expect(f.projectHidden({ keys: ["env-2:p9"], name: "[FP] nightly" })).toBe(true);
+  });
+
+  it("explicit hides go by id, so a rename keeps them hidden", () => {
+    const f = filters([], { projects: ["env-1:p1"], threads: ["env-1:t2"] });
+    expect(f.classify(subject({ projectName: "renamed" })).hiddenProject).toBe(true);
+    expect(f.classify(subject({ key: "env-1:t2", title: "renamed" })).hiddenThread).toBe(true);
+    expect(f.projectHidden({ keys: ["env-2:p1", "env-1:p1"], name: "app" })).toBe(true);
+    expect(f.projectHidden({ keys: ["env-2:p1"], name: "app" })).toBe(false);
+  });
+
+  it("an automation rule files threads, or a whole project's threads, as automations", () => {
+    const f = filters([
+      rule({ pattern: "^\\[Grok\\]", action: "automation" }),
+      rule({ id: "p", target: "project", pattern: "^bots$", action: "automation" }),
+    ]);
+    expect(f.classify(subject({ title: "[Grok] daily" }))).toEqual({ ...none, automation: true });
+    expect(f.classify(subject({ projectName: "bots" }))).toEqual({ ...none, automation: true });
+    expect(f.projectHidden({ keys: [], name: "bots" })).toBe(false);
+  });
+
+  it("escapes a project name for a literal rule", () => {
+    const pattern = `^${escapeRegExp("[FP] a.b (x)")}`;
+    expect(new RegExp(pattern).test("[FP] a.b (x) more")).toBe(true);
+    expect(new RegExp(pattern).test("[FP] aXb (x)")).toBe(false);
+  });
 });
