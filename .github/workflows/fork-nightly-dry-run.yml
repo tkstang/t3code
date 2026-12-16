@@ -66,17 +66,21 @@ jobs:
           cat report.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Update the issue
+        # REST, not `gh issue`: its GraphQL calls are refused for this repository's token.
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.run.outputs.tag }}
         run: |
           title="Nightly dry run"
-          number=$(gh issue list --state open --limit 100 --json number,title \
-            --jq "map(select(.title == \"$title\"))[0].number // empty")
+          issues="repos/$GITHUB_REPOSITORY/issues"
+          number=$(gh api "$issues?state=open&per_page=100" \
+            --jq "map(select(.title == \"$title\" and .pull_request == null))[0].number // empty")
           if [ -z "$number" ]; then
-            gh issue create --title "$title" --body-file report.md
+            gh api "$issues" -f title="$title" -F body=@report.md --jq .html_url
             exit 0
           fi
-          last=$(gh issue view "$number" --json body --jq .body | sed -n 's/^<!-- tag: \(.*\) -->$/\1/p')
-          gh issue edit "$number" --body-file report.md
-          if [ "$last" != "$TAG" ]; then gh issue comment "$number" --body-file report.md; fi
+          last=$(gh api "$issues/$number" --jq .body | sed -n 's/^<!-- tag: \(.*\) -->$/\1/p')
+          gh api -X PATCH "$issues/$number" -F body=@report.md --jq .html_url
+          if [ "$last" != "$TAG" ]; then
+            gh api "$issues/$number/comments" -F body=@report.md --jq .html_url
+          fi
