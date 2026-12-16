@@ -40,6 +40,7 @@ import {
   ALL_SPACE_ID,
   AUTOMATIONS_SPACE_ID,
   countSpaceNeedsInput,
+  isEmptySpaceKey,
   isEmptySpaceScope,
   planSpaceSync,
   resolveActiveSpaceId,
@@ -49,6 +50,7 @@ import {
   stepSpace,
 } from "./sidebarSpaces.logic";
 import { useSidebarSpacesStore } from "./sidebarSpacesStore";
+import { resolveSpaceNarrowing } from "./spaceNarrowing.logic";
 import { useSpaceSwitchGestures } from "./useSpaceSwitchGestures";
 
 /**
@@ -105,6 +107,13 @@ export function SidebarSpaceBar(props: {
   const held = resolveHeldSelection(store, persistedScopeKeys);
   const activeSpaceIsEmpty =
     held !== null && !held.space.groupIds?.length && isEmptySpaceScope(held.appliedKeys);
+  // The held Space's pill marks a narrowing made from the header dropdown.
+  const narrowedSpaceId =
+    held !== null && resolveSpaceNarrowing(held.space, store.narrowing) !== null
+      ? held.space.id
+      : null;
+  // An empty Space's placeholder is no project, so it is never saved into a Space.
+  const savableScopeKeys = props.projectScopeKeys.filter((key) => !isEmptySpaceKey(key));
 
   // A held Space follows its projects as hosts connect and projects are added or claimed.
   const syncKeys = planSpaceSync(store, persistedScopeKeys, pickableKeys);
@@ -120,6 +129,8 @@ export function SidebarSpaceBar(props: {
   }, [syncKey, setPersistedScopeKeys]);
 
   const selectSpace = (id: string): boolean => {
+    // Picking any pill, the held one included, lists the whole Space again.
+    if (id !== AUTOMATIONS_SPACE_ID || store.automationsSpaceEnabled) store.setNarrowing(null);
     if (id === ALL_SPACE_ID) {
       store.setSelection(null);
       props.onSetProjectScopeKeys([]);
@@ -157,7 +168,7 @@ export function SidebarSpaceBar(props: {
 
   const commitName = () => {
     if (!naming) return;
-    const id = store.addSpace(draftName, props.projectScopeKeys);
+    const id = store.addSpace(draftName, savableScopeKeys);
     setNaming(false);
     setDraftName("");
     if (id !== null) selectSpace(id);
@@ -234,6 +245,14 @@ export function SidebarSpaceBar(props: {
       >
         {icon}
         <span className={iconOnly ? "sr-only" : "min-w-0 truncate"}>{label}</span>
+        {narrowedSpaceId === id ? (
+          <span
+            data-custom="sidebar-space-narrowed"
+            className="size-1.5 shrink-0 rounded-full bg-current opacity-60"
+          >
+            <span className="sr-only">{`, narrowed`}</span>
+          </span>
+        ) : null}
         {needsInput > 0 ? (
           <span
             data-custom="sidebar-space-needs-input"
@@ -410,7 +429,8 @@ export function SidebarSpaceBar(props: {
               <MenuItemLabel>Manage Spaces…</MenuItemLabel>
             </MenuItem>
             <MenuItem
-              disabled={props.projectScopeKeys.length === 0}
+              // While narrowed, the filter the sidebar lists is only part of the Space.
+              disabled={savableScopeKeys.length === 0 || narrowedSpaceId !== null}
               onClick={() => setNaming(true)}
             >
               <MenuItemLabel>{`Save project filter as Space…`}</MenuItemLabel>
@@ -437,7 +457,7 @@ export function SidebarSpaceBar(props: {
                   .map((space) => (
                     <MenuItem
                       key={space.id}
-                      onClick={() => store.updateSpaceKeys(space.id, props.projectScopeKeys)}
+                      onClick={() => store.updateSpaceKeys(space.id, savableScopeKeys)}
                     >
                       <MenuItemLabel>{`Save filter into ${space.name}`}</MenuItemLabel>
                     </MenuItem>
