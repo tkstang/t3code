@@ -3,9 +3,11 @@ import { useMessages } from "gt-react";
 import { orderItemsByPreferredIds, sortSidebarProjectGroups } from "../components/Sidebar.logic";
 import {
   getProjectOrderKey,
+  isSubfolderOfRepositoryGroup,
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
+import type { Project } from "../types";
 import { resolveEnvironmentNickname } from "../components/sidebar/spaces/sidebarSpaces.logic";
 import { useSidebarSpacesStore } from "../components/sidebar/spaces/sidebarSpacesStore";
 import { useEnvironmentIdentities, usePrimaryEnvironmentId } from "../state/environments";
@@ -18,7 +20,7 @@ import { useClientSettings } from "./useSettings";
  * tkstang/sidebar-attention). Only the sidebar itself sets it; settings and pickers keep real names.
  */
 export function useSidebarProjectGroups(options: { readonly environmentNicknames?: boolean } = {}) {
-  // custom: the unsorted snapshots are shared with useSidebarProjectNameOf (tkstang/home-hidden)
+  // custom: the unsorted snapshots are shared with useSidebarProjectNamesOf (tkstang/home-hidden)
   const unsortedGroups = useSidebarProjectSnapshots(options);
   // Activity order lags a running thread's streaming ticks until its next
   // real change; reading every tick re-rendered the whole sidebar with it.
@@ -70,37 +72,49 @@ function useSidebarProjectSnapshots(options: { readonly environmentNicknames?: b
 }
 
 /**
- * Custom (tkstang/home-hidden): a project's name as the sidebar shows it (its group's display
- * name, else its title), which project hide rules test. The sidebar and Home both use it.
+ * Custom (tkstang/home-hidden): the names the sidebar shows a project under, which project hide
+ * rules test: its folder's display name (else its title) and, for a subfolder of a repository
+ * folder, also its own title, which its thread rows show. The sidebar and Home both use it.
  */
-export function sidebarProjectNameOf(
+export function sidebarProjectNamesOf(
   groups: ReadonlyArray<{
+    readonly projectKey: string;
     readonly displayName: string;
     readonly memberProjectRefs: ReadonlyArray<{
       readonly environmentId: string;
       readonly projectId: string;
     }>;
   }>,
-  projects: ReadonlyArray<{
-    readonly environmentId: string;
-    readonly id: string;
-    readonly title: string;
-  }>,
-): (thread: { readonly environmentId: string; readonly projectId: string }) => string | null {
-  const names = new Map<string, string>();
-  for (const project of projects)
-    names.set(`${project.environmentId}:${project.id}`, project.title);
+  projects: ReadonlyArray<
+    Pick<Project, "environmentId" | "id" | "title" | "repositoryIdentity" | "workspaceRoot">
+  >,
+): (thread: {
+  readonly environmentId: string;
+  readonly projectId: string;
+}) => ReadonlyArray<string> {
+  const byKey = new Map(
+    projects.map((project) => [`${project.environmentId}:${project.id}`, project]),
+  );
+  const names = new Map<string, ReadonlyArray<string>>();
+  for (const [key, project] of byKey) names.set(key, [project.title]);
   for (const group of groups) {
     for (const ref of group.memberProjectRefs) {
-      names.set(`${ref.environmentId}:${ref.projectId}`, group.displayName);
+      const key = `${ref.environmentId}:${ref.projectId}`;
+      const project = byKey.get(key);
+      names.set(
+        key,
+        project && isSubfolderOfRepositoryGroup(group.projectKey, project)
+          ? [group.displayName, project.title]
+          : [group.displayName],
+      );
     }
   }
-  return (thread) => names.get(`${thread.environmentId}:${thread.projectId}`) ?? null;
+  return (thread) => names.get(`${thread.environmentId}:${thread.projectId}`) ?? [];
 }
 
-/** Custom (tkstang/home-hidden): `sidebarProjectNameOf` outside the sidebar, without its sorting. */
-export function useSidebarProjectNameOf() {
+/** Custom (tkstang/home-hidden): `sidebarProjectNamesOf` outside the sidebar, without its sorting. */
+export function useSidebarProjectNamesOf() {
   const projects = useProjects();
   const groups = useSidebarProjectSnapshots({ environmentNicknames: true });
-  return sidebarProjectNameOf(groups, projects);
+  return sidebarProjectNamesOf(groups, projects);
 }
