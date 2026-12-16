@@ -1,0 +1,16 @@
+# Fork features in assembly order: tkstang/<feature>-<nightly> branches merge into custom-<nightly>
+# in this order. The marker is a string the web build must contain (absent upstream), or - when
+# the feature leaves none; then only the branch ancestry is checked. Tab-separated.
+working-shelf-slots	-
+needs-input	needs-input-shelf-header
+home	Dispatch failed
+spaces	t3code:custom:sidebar-spaces:v1
+splits	Close other panes
+fork-tools	-
+sidebar-attention	sidebar-filters-button
+space-dropdown	sidebar-space-narrowed
+home-hidden	-
+space-delete-confirm	-
+new-thread-picker	Lands in
+space-threads	-
+space-visitor	sidebar-space-visitor
