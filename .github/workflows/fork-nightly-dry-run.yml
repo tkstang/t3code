@@ -1,0 +1,82 @@
+# Fork only (tkstang/t3code): trial-merges the fork's newest combined build onto upstream's
+# newest nightly with fork/dry-run.sh and keeps one issue, "Nightly dry run", up to date. It
+# changes no branch. A new nightly adds a comment, so GitHub notifies the owner.
+name: Fork nightly dry run
+
+on:
+  schedule:
+    - cron: "23 13 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency: fork-nightly-dry-run
+
+jobs:
+  dry-run:
+    if: github.repository == 'tkstang/t3code'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+
+      - name: Fetch upstream nightlies and the fork's branches
+        run: |
+          sudo apt-get install -y -qq zsh > /dev/null
+          git remote add upstream https://github.com/pingdotgg/t3code.git
+          git fetch -q --no-tags upstream '+refs/tags/*:refs/tags/*'
+          git fetch -q origin '+refs/heads/tkstang/*:refs/heads/tkstang/*'
+
+      - name: Dry run
+        id: run
+        run: |
+          tag=$(git tag -l 'v*-nightly.*' --sort=-creatordate | head -1)
+          old=$(git for-each-ref --format='%(refname:short)' 'refs/heads/tkstang/custom-*' |
+            sed 's/.*custom-//' | grep -E '^[0-9]+$' | sort -n | tail -1)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          {
+            echo "<!-- tag: $tag -->"
+            if [ "${tag##*.}" = "$old" ]; then
+              echo "\`tkstang/custom-$old\` is on the newest nightly, \`$tag\`. Nothing to try."
+            else
+              # The script lives on the fork's branches, not on main.
+              mkdir -p fork
+              if ! git show "tkstang/custom-$old:fork/dry-run.sh" > fork/dry-run.sh; then
+                echo "\`tkstang/custom-$old\` has no \`fork/dry-run.sh\`; a newer nightly, \`$tag\`, is out."
+                echo
+                echo "Checked $(date -u +%Y-%m-%dT%H:%MZ) in [this run]($run_url)."
+                exit 0
+              fi
+              set +e
+              zsh fork/dry-run.sh "$tag" "$old" > dry-run.txt 2>&1
+              status=$?
+              set -e
+              if [ "$status" -eq 0 ]; then echo "**Clean.** \`$tag\` takes the fork without conflicts."
+              else echo "**Conflicts.** Moving to \`$tag\` will need work; details below."; fi
+              echo
+              cat dry-run.txt
+            fi
+            echo
+            echo "Checked $(date -u +%Y-%m-%dT%H:%MZ) in [this run]($run_url)."
+          } > report.md
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.run.outputs.tag }}
+        run: |
+          title="Nightly dry run"
+          number=$(gh issue list --state open --limit 100 --json number,title \
+            --jq "map(select(.title == \"$title\"))[0].number // empty")
+          if [ -z "$number" ]; then
+            gh issue create --title "$title" --body-file report.md
+            exit 0
+          fi
+          last=$(gh issue view "$number" --json body --jq .body | sed -n 's/^<!-- tag: \(.*\) -->$/\1/p')
+          gh issue edit "$number" --body-file report.md
+          if [ "$last" != "$TAG" ]; then gh issue comment "$number" --body-file report.md; fi
