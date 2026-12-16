@@ -687,3 +687,23 @@ export function compileHiddenFilters(
 export function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
 }
+
+/**
+ * Custom (tkstang/space-window): a Space window's one Space, as the selection and project filter
+ * keys its sidebar reads in place of the stored ones, so the Space always reads as held. Computed
+ * on each render, so the keys follow the Space's members. Null once the Space is deleted.
+ */
+export function resolveFixedSpaceScope(
+  spaceId: string,
+  spaces: ReadonlyArray<SidebarSpace>,
+  pickableKeys: ReadonlyArray<string>,
+): {
+  readonly space: SidebarSpace;
+  readonly selection: SidebarSpaceSelection;
+  readonly scopeKeys: ReadonlyArray<string>;
+} | null {
+  const space = spaces.find((candidate) => candidate.id === spaceId);
+  if (space === undefined) return null;
+  const scopeKeys = spaceSelectionKeys(space, spaces, pickableKeys);
+  return { space, selection: { spaceId: space.id, appliedKeys: scopeKeys }, scopeKeys };
+}

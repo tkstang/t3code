@@ -1,7 +1,6 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 
 import type { SidebarProjectSnapshot } from "~/sidebarProjectGrouping";
-import { useUiStateStore } from "~/uiStateStore";
 
 import {
   isEmptySpaceScope,
@@ -11,6 +10,7 @@ import {
   type SpaceRow,
   type HeldSpaceReveal,
 } from "./sidebarSpaces.logic";
+import { useSidebarSpaceScope } from "../sidebarHost";
 import { useSidebarSpacesStore } from "./sidebarSpacesStore";
 import { resolveListedHeldSpace } from "./spaceNarrowing.logic";
 
@@ -34,10 +34,9 @@ export function useSpaceRouteReveal(input: {
   readonly allProjectGroups: ReadonlyArray<SidebarProjectSnapshot>;
   readonly threads: readonly EnvironmentThreadShell[];
 }): SpaceRouteReveal {
-  const persistedScopeKeys = useUiStateStore((store) => store.sidebarProjectScopeKeys);
   const spaces = useSidebarSpacesStore((state) => state.spaces);
-  const selection = useSidebarSpacesStore((state) => state.selection);
-  const narrowing = useSidebarSpacesStore((state) => state.narrowing);
+  // custom: a Space window's sidebar lists its fixed Space (tkstang/space-window)
+  const { selection, narrowing, persistedScopeKeys } = useSidebarSpaceScope();
   const held = resolveListedHeldSpace({ spaces, selection, narrowing }, persistedScopeKeys);
   if (held === null) {
     return {

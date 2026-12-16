@@ -8,6 +8,9 @@ import { useEffect, useState, type MouseEvent, type ReactNode, type RefObject } 
 
 import { contextMenuSourceOf, openContextMenuFromKeyboard } from "~/contextMenuSource";
 import { readLocalApi } from "~/localApi";
+// custom: a Space in its own window (tkstang/space-window)
+import { openSpaceInWindow } from "~/spaceWindowActions";
+import { threadPopoutsSupported } from "~/threadPopoutStore";
 import { Button } from "../../ui/button";
 import {
   Dialog,
@@ -203,6 +206,10 @@ export function SidebarSpaceBar(props: {
           ...(index < 0
             ? []
             : [
+                // custom: desktop only, like thread pop-outs (tkstang/space-window)
+                ...(threadPopoutsSupported
+                  ? [{ id: "new-window", label: "Open in new window" }]
+                  : []),
                 { id: "rename", label: "Rename Space…" },
                 { id: "left", label: "Move left", disabled: index === 0 },
                 { id: "right", label: "Move right", disabled: index === store.spaces.length - 1 },
@@ -219,6 +226,7 @@ export function SidebarSpaceBar(props: {
     // A native menu can outlive an edit in another window.
     const current = useSidebarSpacesStore.getState().spaces.find((space) => space.id === id);
     if (!current) return;
+    if (action === "new-window") return openSpaceInWindow(id);
     if (action === "rename") setRename({ id, name: current.name });
     if (action === "left" || action === "right") store.moveSpace(id, action === "left" ? -1 : 1);
   };

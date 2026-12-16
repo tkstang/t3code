@@ -15,6 +15,8 @@ import {
   planSpaceSync,
   resolveActiveSpaceId,
   resolveEnvironmentNickname,
+  resolveFixedSpaceScope,
+  resolveHeldSelection,
   resolveHeldSpaceReveal,
   resolveRowMemberScope,
   resolveSpaceVisitor,
@@ -697,5 +699,25 @@ describe("hidden rules", () => {
     const pattern = `^${escapeRegExp("[FP] a.b (x)")}`;
     expect(new RegExp(pattern).test("[FP] a.b (x) more")).toBe(true);
     expect(new RegExp(pattern).test("[FP] aXb (x)")).toBe(false);
+  });
+});
+
+// Custom (tkstang/space-window): a Space window lists one Space whatever the main window holds.
+describe("resolveFixedSpaceScope", () => {
+  it("reads as the held Space, with keys that follow its members", () => {
+    const fixed = resolveFixedSpaceScope("personal", spaces, pickable)!;
+    expect(fixed.scopeKeys).toEqual(["github.com/me/site", "env-1:/tmp/scratch"]);
+    expect(resolveHeldSelection({ spaces, selection: fixed.selection }, fixed.scopeKeys)).toEqual({
+      space: personal,
+      appliedKeys: fixed.scopeKeys,
+    });
+    // A new project joins the rest Space on the next render.
+    expect(
+      resolveFixedSpaceScope("personal", spaces, [...pickable, "github.com/me/new"])!.scopeKeys,
+    ).toEqual(["github.com/me/site", "env-1:/tmp/scratch", "github.com/me/new"]);
+  });
+
+  it("is gone once the Space is deleted, which closes its window", () => {
+    expect(resolveFixedSpaceScope("work", [personal], pickable)).toBeNull();
   });
 });

@@ -183,3 +183,15 @@ it("deletes the active Space from the ⋯ menu only after confirming", async () 
     .toEqual(["notes"]);
   expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual([]);
 });
+
+// Custom (tkstang/space-window): a Space window needs the desktop app, as thread pop-outs do. The
+// desktop case needs Electron (vi.mock is banned here), so it is checked by hand.
+it("offers no Space window outside the desktop app", async () => {
+  using state = setup();
+  await using screen = await render(state.element);
+  await screen.getByRole("button", { name: "Work" }).click({ button: "right" });
+  await expect.element(page.getByRole("menuitem", { name: "Rename Space…" })).toBeVisible();
+  await expect
+    .element(page.getByRole("menuitem", { name: "Open in new window" }))
+    .not.toBeInTheDocument();
+});
