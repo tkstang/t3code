@@ -1154,7 +1154,11 @@ function useSidebarLookups(excludedEnvironmentIds: ReadonlySet<EnvironmentId>) {
     ),
   );
   return {
-    environments,
+    // custom: the environment filter shows the sidebar's nicknames too (tkstang/sidebar-attention)
+    environments: environments.map((environment) => ({
+      ...environment,
+      label: environmentLabelById.get(environment.environmentId) ?? environment.label,
+    })),
     projects,
     serverConfigs,
     projectGroups,
