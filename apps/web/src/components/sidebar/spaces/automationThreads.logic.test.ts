@@ -325,4 +325,15 @@ describe("hideSidebarInboxRows", () => {
         ),
     ).toBe(false);
   });
+
+  it("takes hidden rows out of the search list without counting them again", () => {
+    const withSearch = { ...partition, searchableThreads: partition.visibleThreads };
+    const result = hideSidebarInboxRows(
+      withSearch,
+      { hiddenKeys: hidden, automationKeys: hidden },
+      (row: Row) => row.key,
+    );
+    expect(result.searchableThreads?.map((row) => row.key)).toEqual(["mine", "old-mine"]);
+    expect(result.hiddenInboxCount).toBe(3);
+  });
 });

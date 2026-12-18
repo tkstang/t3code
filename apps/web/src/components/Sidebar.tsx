@@ -277,6 +277,8 @@ import { SidebarProjectScopeMenu } from "./sidebar/SidebarProjectScopeMenu";
 import { projectSpaceActions } from "./sidebar/spaces/SpaceMembershipMenu";
 import { SidebarSpaceBar } from "./sidebar/spaces/SidebarSpaceBar";
 import { hideSidebarInboxRows } from "./sidebar/spaces/automationThreads.logic";
+import { resolveHeldSelection } from "./sidebar/spaces/sidebarSpaces.logic";
+import { useSidebarSpacesStore } from "./sidebar/spaces/sidebarSpacesStore";
 import {
   useSidebarInboxThreads,
   type SidebarInboxHiding,
@@ -1319,13 +1321,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const projectScopeKeys = revealWidensScope ? [] : chosenProjectScopeKeys;
   const projectScopeKey = JSON.stringify([projectScopeKeys, excludedIds]);
   const changeEnvironmentFilter = useStableCallback((next: ReadonlySet<EnvironmentId>) => {
-    const keys = filterSidebarProjectScopeKeysByEnvironment({
-      groups: projectGroups,
-      environmentIds: environments.map((environment) => environment.environmentId),
-      keys: persistedProjectScopeKeys,
-      settings: projectGroupingSettings,
-      excludedEnvironmentIds: next,
-    });
+    // custom: a held Space keeps its keys, or the Space would drop; hidden environments
+    // leave its listing through the thread filter alone (tkstang/spaces-poc)
+    const keys =
+      resolveHeldSelection(useSidebarSpacesStore.getState(), persistedProjectScopeKeys) !== null
+        ? persistedProjectScopeKeys
+        : filterSidebarProjectScopeKeysByEnvironment({
+            groups: projectGroups,
+            environmentIds: environments.map((environment) => environment.environmentId),
+            keys: persistedProjectScopeKeys,
+            settings: projectGroupingSettings,
+            excludedEnvironmentIds: next,
+          });
     clearSelection();
     setSearchHighlightKey(null);
     scrollSidebarToTop(sidebarContentRef.current);

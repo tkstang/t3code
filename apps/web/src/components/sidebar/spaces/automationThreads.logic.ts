@@ -242,6 +242,8 @@ interface SidebarSections<T> {
   readonly settledThreads: ReadonlyArray<T>;
   /** A fork section above Pinned (tkstang/needs-input-6042), when that branch is merged. */
   readonly needsInputThreads?: ReadonlyArray<T>;
+  /** Every listable row search reads; hidden rows leave it too, as they leave the sections. */
+  readonly searchableThreads?: ReadonlyArray<T>;
 }
 
 /**
@@ -280,6 +282,13 @@ export function hideSidebarInboxRows<T, P extends SidebarSections<T>>(
     ...(partition.needsInputThreads === undefined
       ? {}
       : { needsInputThreads: keep(partition.needsInputThreads) }),
+    ...(partition.searchableThreads === undefined
+      ? {}
+      : {
+          searchableThreads: partition.searchableThreads.filter(
+            (thread) => !hiding.hiddenKeys.has(keyOf(thread)),
+          ),
+        }),
     hiddenInboxCount: counted.size,
   } as P & { readonly hiddenInboxCount: number };
 }
