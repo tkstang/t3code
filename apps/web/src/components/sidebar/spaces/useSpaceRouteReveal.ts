@@ -5,13 +5,13 @@ import { useUiStateStore } from "~/uiStateStore";
 
 import {
   isEmptySpaceScope,
-  resolveHeldSelection,
   resolveHeldSpaceReveal,
   spaceMembership,
   type SpaceRow,
   type HeldSpaceReveal,
 } from "./sidebarSpaces.logic";
 import { useSidebarSpacesStore } from "./sidebarSpacesStore";
+import { resolveListedHeldSpace } from "./spaceNarrowing.logic";
 
 export interface SpaceRouteReveal extends HeldSpaceReveal<SidebarProjectSnapshot> {
   readonly revealOpenThread: boolean;
@@ -25,6 +25,7 @@ export interface SpaceRouteReveal extends HeldSpaceReveal<SidebarProjectSnapshot
  * Upstream widens the project filter to All, and saves it, when history, a link or the palette
  * opens a thread the filter hides. While a Space is selected, keep the Space and list the open
  * thread in place instead, in its own folder in the folder layout, for as long as it stays open.
+ * A narrowed Space lists as its narrowed members, as `useListedScopeKeys` scopes it.
  */
 export function useSpaceRouteReveal(input: {
   readonly widensScope: boolean;
@@ -37,7 +38,8 @@ export function useSpaceRouteReveal(input: {
   const persistedScopeKeys = useUiStateStore((store) => store.sidebarProjectScopeKeys);
   const spaces = useSidebarSpacesStore((state) => state.spaces);
   const selection = useSidebarSpacesStore((state) => state.selection);
-  const held = resolveHeldSelection({ spaces, selection }, persistedScopeKeys);
+  const narrowing = useSidebarSpacesStore((state) => state.narrowing);
+  const held = resolveListedHeldSpace({ spaces, selection, narrowing }, persistedScopeKeys);
   if (held === null) {
     return {
       includes: null,

@@ -276,7 +276,6 @@ import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { restoreFocusOnThreadReenter } from "../lib/terminalFocus";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
-import { SidebarProjectScopeMenu } from "./sidebar/SidebarProjectScopeMenu";
 // custom: Spaces + automation filter (tkstang/spaces-poc)
 import { projectSpaceActions } from "./sidebar/spaces/SpaceMembershipMenu";
 import { projectHideActions, threadHideActions } from "./sidebar/spaces/hideMenuActions";
@@ -288,6 +287,13 @@ import {
   type SidebarInboxHiding,
 } from "./sidebar/spaces/useSidebarInboxThreads";
 import { useSpaceRouteReveal } from "./sidebar/spaces/useSpaceRouteReveal";
+// custom: the split header dropdown narrows a held Space (tkstang/space-dropdown)
+import { SpaceProjectScopeMenu } from "./sidebar/spaces/SpaceProjectScopeMenu";
+import {
+  useListedScopeKeys,
+  useNarrowedSpace,
+  useSpaceGroupChoices,
+} from "./sidebar/spaces/useSpaceNarrowing";
 import { resolveEnvironmentNickname } from "./sidebar/spaces/sidebarSpaces.logic";
 import { useSidebarSpacesStore } from "./sidebar/spaces/sidebarSpacesStore";
 import {
@@ -1404,13 +1410,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // loaded. The stored keys are left alone, so the scope returns with its project.
   // An archived project's scope reads as all projects, matching the menu.
   const scopeGroups = pickableProjectGroups(projectGroups);
+  const listedProjectScopeKeys = useListedScopeKeys(persistedProjectScopeKeys);
+  const narrowedSpace = useNarrowedSpace(persistedProjectScopeKeys);
   const {
     projectScopeKeys: chosenProjectScopeKeys,
     projectGroups: chosenProjectGroups,
     scopedProjectKeys: chosenScopeProjectKeys,
   } = resolveSidebarProjectScope({
     groups: projectGroups,
-    keys: persistedProjectScopeKeys,
+    // custom: a Space narrowed from the header dropdown lists its narrowed members (tkstang/space-dropdown)
+    keys: listedProjectScopeKeys,
     settings: projectGroupingSettings,
     canClearMissingScope: allProjectSnapshotsReady && allProjectConfigsReady,
   });
@@ -1422,6 +1431,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     excludedEnvironmentIds.size === 0
       ? allThreads
       : allThreads.filter((thread) => !excludedEnvironmentIds.has(thread.environmentId));
+  // custom: thread groups the split header dropdown lists (tkstang/space-dropdown)
+  const spaceGroupChoices = useSpaceGroupChoices(threads);
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
   const listedThreads =
     promotingDraftThreadKeys.length === 0
@@ -4070,7 +4081,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             <SidebarThreadHeader
               hasProjects={projects.length > 0 || excludedIds.length > 0}
               projectScope={
-                <SidebarProjectScopeMenu
+                // custom: split inside a held Space, upstream's menu elsewhere (tkstang/space-dropdown)
+                <SpaceProjectScopeMenu
+                  groupChoices={spaceGroupChoices}
                   environments={environments}
                   excludedEnvironmentIds={excludedEnvironmentIds}
                   onChangeEnvironmentFilter={changeEnvironmentFilter}
@@ -4330,10 +4343,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   </span>
                   <button
                     type="button"
-                    onClick={() => setProjectScopeKeys([])}
+                    // custom: a narrowed Space lists all of itself instead of leaving for All (tkstang/space-dropdown)
+                    onClick={() => {
+                      if (narrowedSpace === null) return setProjectScopeKeys([]);
+                      narrowedSpace.clear();
+                      setProjectScopeKeys(persistedProjectScopeKeys);
+                    }}
                     className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-2.5 py-1 text-2xs font-medium text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
                   >
-                    <T>Show all projects</T>
+                    {narrowedSpace === null ? <T>Show all projects</T> : narrowedSpace.showAllLabel}
                   </button>
                 </>
               ) : (
