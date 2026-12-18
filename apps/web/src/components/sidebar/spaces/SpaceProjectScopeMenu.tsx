@@ -40,6 +40,7 @@ import {
 } from "../../ui/combobox";
 import { TooltipScrollDismissArea } from "../../ui/tooltip";
 import { ADD_PROJECT_SCOPE_ITEM_VALUE } from "../../Sidebar.logic";
+import { SidebarEnvironmentFilter } from "../SidebarEnvironmentFilter";
 import { SidebarHeaderIconButton } from "../SidebarThreadHeader";
 import {
   SidebarProjectScopeMenu,
@@ -116,6 +117,9 @@ function SpaceSplitScopeMenu({
   showProjectEnvironments,
   primaryEnvironmentId,
   environmentMachineById,
+  environments,
+  excludedEnvironmentIds,
+  onChangeEnvironmentFilter,
   keybindings,
   onSetProjectScopeKeys,
   onProjectMenu,
@@ -244,10 +248,24 @@ function SpaceSplitScopeMenu({
       icon: <GroupIcon className="size-3.5" />,
     })),
   ];
-  const triggerLabel =
+  // The environment filter, as upstream's project menu shows it.
+  const selectedEnvironments = environments.filter(
+    (environment) => !excludedEnvironmentIds.has(environment.environmentId),
+  );
+  const environmentsFiltered = selectedEnvironments.length < environments.length;
+  const showEnvironmentFilter = environments.length > 1 || environmentsFiltered;
+  const environmentLabel = !environmentsFiltered
+    ? "All environments"
+    : selectedEnvironments.length === 0
+      ? "No environments"
+      : selectedEnvironments.length === 1
+        ? selectedEnvironments[0]!.label
+        : `${selectedEnvironments.length} environments`;
+  const scopeLabel =
     narrowing === null
       ? `Space: ${space.name}`
       : `${space.name}: ${narrowedIcons.map((entry) => entry.label).join(", ")}`;
+  const triggerLabel = environmentsFiltered ? `${scopeLabel} · ${environmentLabel}` : scopeLabel;
 
   const renderRow = (value: string) => {
     const label = labelOf(value);
@@ -460,8 +478,16 @@ function SpaceSplitScopeMenu({
         ) : (
           <LayersIcon className="size-4" />
         )}
+        {environmentsFiltered ? (
+          <span
+            aria-hidden
+            className="absolute top-1 right-1 size-1.5 rounded-full bg-warning ring-2 ring-sidebar"
+          />
+        ) : null}
       </ComboboxTrigger>
       <ComboboxPopup
+        maxHeight={showEnvironmentFilter ? "available" : "default"}
+        aria-label="Projects and groups"
         align="start"
         collisionAvoidance={{ side: "flip", align: "shift" }}
         className="w-[min(18rem,var(--available-width))] overflow-hidden"
@@ -531,6 +557,17 @@ function SpaceSplitScopeMenu({
             </ComboboxPrimitive.Group>
           )}
         </ComboboxList>
+        {showEnvironmentFilter ? (
+          <SidebarEnvironmentFilter
+            label={environmentLabel}
+            selectedCount={selectedEnvironments.length}
+            environments={environments}
+            excludedEnvironmentIds={excludedEnvironmentIds}
+            machineByEnvironmentId={environmentMachineById}
+            primaryEnvironmentId={primaryEnvironmentId}
+            onChange={onChangeEnvironmentFilter}
+          />
+        ) : null}
       </ComboboxPopup>
     </Combobox>
   );
