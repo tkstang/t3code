@@ -4,10 +4,17 @@ import { useAtomValue } from "@effect/atom-react";
 import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { type NavigateOptions, RouterContextProvider, useRouter } from "@tanstack/react-router";
+import { Schema } from "effect";
 import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { ComposerHandleContext } from "../composerHandleContext";
+import {
+  getLocalStorageItem,
+  removeLocalStorageItem,
+  setLocalStorageItem,
+} from "../hooks/useLocalStorage";
+import { useResizeDrag } from "../hooks/useResizeDrag";
 import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
 import { OwnerWindowContext } from "../lib/ownerWindow";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
@@ -60,7 +67,80 @@ function createSpaceWindowRouter(router: AppRouter, spaceId: string): AppRouter 
   return Object.create(router, { navigate: { value: navigate } });
 }
 
-const SPACE_WINDOW_SIDEBAR_WIDTH = "18rem";
+// Shared by every Space window; the main window's width is its own.
+const SPACE_WINDOW_SIDEBAR_WIDTH_KEY = "t3code:custom:space-window-sidebar-width:v1";
+const SPACE_WINDOW_SIDEBAR_DEFAULT_WIDTH = 18 * 16;
+const SPACE_WINDOW_SIDEBAR_MIN_WIDTH = 13 * 16;
+const SPACE_WINDOW_CHAT_MIN_WIDTH = 22 * 16;
+
+function readSpaceWindowSidebarWidth(): number {
+  try {
+    const stored = getLocalStorageItem(SPACE_WINDOW_SIDEBAR_WIDTH_KEY, Schema.Finite);
+    return stored === null
+      ? SPACE_WINDOW_SIDEBAR_DEFAULT_WIDTH
+      : Math.max(SPACE_WINDOW_SIDEBAR_MIN_WIDTH, stored);
+  } catch {
+    return SPACE_WINDOW_SIDEBAR_DEFAULT_WIDTH;
+  }
+}
+
+/**
+ * Upstream's rail resizes only a collapsible sidebar, and this one is fixed, so it gets its own
+ * handle. The width is written to the wrapper while dragging and committed on release.
+ */
+function SpaceWindowSidebarResizeHandle(props: {
+  readonly window: Window;
+  readonly onCommit: (width: number) => void;
+  readonly onReset: () => void;
+}) {
+  const resize = useResizeDrag<HTMLDivElement>((event) => {
+    const wrapper = event.currentTarget.closest<HTMLElement>("[data-slot='sidebar-wrapper']");
+    if (!wrapper) return null;
+    const startWidth = wrapper.getBoundingClientRect().width;
+    const setWidth = (width: number) => wrapper.style.setProperty("--sidebar-width", `${width}px`);
+    return {
+      width: startWidth,
+      edge: "right",
+      bounds: {
+        min: SPACE_WINDOW_SIDEBAR_MIN_WIDTH,
+        max: Math.max(
+          SPACE_WINDOW_SIDEBAR_MIN_WIDTH,
+          props.window.innerWidth - SPACE_WINDOW_CHAT_MIN_WIDTH,
+        ),
+      },
+      resize(width) {
+        setWidth(width);
+        return width;
+      },
+      finish(width, moved) {
+        if (moved) props.onCommit(width);
+      },
+      cleanup(committed) {
+        if (!committed) setWidth(startWidth);
+      },
+    };
+  });
+  // Created once, as the sidebar rail does: a new ref callback would end a live drag.
+  const [handleRef] = useState(() => {
+    const { ref: dragRef } = resize;
+    return dragRef;
+  });
+  return (
+    <div
+      ref={handleRef}
+      onPointerDown={resize.onPointerDown}
+      onPointerMove={resize.onPointerMove}
+      onPointerUp={resize.onPointerUp}
+      onPointerCancel={resize.onPointerCancel}
+      onLostPointerCapture={resize.onLostPointerCapture}
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Resize sidebar"
+      onDoubleClick={props.onReset}
+      className="absolute inset-y-0 right-0 z-20 w-3 translate-x-1/2 cursor-col-resize touch-none after:absolute after:inset-y-0 after:left-1/2 after:w-[2px] hover:after:bg-sidebar-border"
+    />
+  );
+}
 
 function SpaceWindowView({ entry }: { readonly entry: SpaceWindow }) {
   const { spaceId, ChatView } = entry;
@@ -71,6 +151,7 @@ function SpaceWindowView({ entry }: { readonly entry: SpaceWindow }) {
     pendingKey: null,
   }));
   const composerRef = useRef<ChatComposerHandle | null>(null);
+  const [sidebarWidth, setSidebarWidth] = useState(readSpaceWindowSidebarWidth);
   const panelAnimations = usePanelAnimationSettings();
 
   // The Space's scope keys are recomputed on every render, so they follow its members.
@@ -136,8 +217,8 @@ function SpaceWindowView({ entry }: { readonly entry: SpaceWindow }) {
                 <SidebarHostContext value={host}>
                   {/* No storage key: this sidebar's open state is its own and not kept. */}
                   <SidebarProvider
-                    className="h-dvh! min-h-0! w-auto! flex-none"
-                    style={{ "--sidebar-width": SPACE_WINDOW_SIDEBAR_WIDTH } as CSSProperties}
+                    className="relative h-dvh! min-h-0! w-auto! flex-none"
+                    style={{ "--sidebar-width": `${sidebarWidth}px` } as CSSProperties}
                   >
                     <Sidebar
                       collapsible="none"
@@ -148,6 +229,17 @@ function SpaceWindowView({ entry }: { readonly entry: SpaceWindow }) {
                     >
                       <ThreadSidebar routeReveal={routeReveal} />
                     </Sidebar>
+                    <SpaceWindowSidebarResizeHandle
+                      window={entry.window}
+                      onCommit={(width) => {
+                        setSidebarWidth(width);
+                        setLocalStorageItem(SPACE_WINDOW_SIDEBAR_WIDTH_KEY, width, Schema.Finite);
+                      }}
+                      onReset={() => {
+                        removeLocalStorageItem(SPACE_WINDOW_SIDEBAR_WIDTH_KEY);
+                        setSidebarWidth(SPACE_WINDOW_SIDEBAR_DEFAULT_WIDTH);
+                      }}
+                    />
                   </SidebarProvider>
                 </SidebarHostContext>
                 <div className="flex min-w-0 flex-1 flex-col border-l border-border">
