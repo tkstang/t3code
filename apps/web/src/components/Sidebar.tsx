@@ -164,6 +164,7 @@ import {
   useDelegatedUnderParent,
   useProjects,
   useServerConfigs,
+  useQuietThreadShell,
   useQuietThreadShells,
   readEnvironmentThreadGroupsEnabled,
 } from "../state/entities";
@@ -303,7 +304,7 @@ import {
 import { useSidebarSpacesStore } from "./sidebar/spaces/sidebarSpacesStore";
 // custom: a second sidebar for one Space in its own window (tkstang/space-window)
 import {
-  hostedRouteTarget,
+  resolveSpaceWindowNewThreadProjectRef,
   type SidebarHost,
   useSidebarHost,
   useSidebarSpaceScope,
@@ -1344,7 +1345,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // custom: a Space window's sidebar follows its own open thread, not the route (tkstang/space-window)
   const sidebarHost = useSidebarHost();
   const ownerWindow = useOwnerWindow();
-  const routeTarget = sidebarHost ? hostedRouteTarget(sidebarHost) : shownRouteTarget;
+  const routeTarget = sidebarHost ? sidebarHost.openTarget : shownRouteTarget;
   // Read matches, not location, so this agrees with the params routeTarget reads.
   const routeUtilityPathname = useMatches({
     select: (matches) =>
@@ -1976,7 +1977,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }
     // custom: a Space window opens the thread in itself (tkstang/space-window)
     if (sidebarHost) {
-      sidebarHost.openThread(threadRef);
+      sidebarHost.open({ kind: "server", threadRef });
       return Promise.resolve();
     }
     return router.navigate({
@@ -2224,7 +2225,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       });
       if (nextRef) navigateToThread(nextRef);
       // custom: a Space window shows its empty state, leaving the main window be (tkstang/space-window)
-      else if (sidebarHost) sidebarHost.openThread(null);
+      else if (sidebarHost) sidebarHost.open(null);
       else if (shell) void handleNewThread(scopeProjectRef(shell.environmentId, shell.projectId));
       else void router.navigate({ to: "/" });
     };
@@ -4084,6 +4085,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     : null;
 
   const viewed = newThreadContext.activeThread ?? newThreadContext.activeDraftThread;
+  // custom: a Space window's open thread or draft, not the main window's route (tkstang/space-window)
+  const hostedViewedShell = useQuietThreadShell(sidebarHost ? routeThreadRef : null);
+  const hostedViewed = routeDraftThread ?? hostedViewedShell;
   const hasEnvironmentFilter = excludedEnvironmentIds.size > 0;
   const canReuseCurrentProject = shouldCreateNewThreadInCurrentProject(
     hasEnvironmentFilter,
@@ -4091,8 +4095,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     projectGroups.length,
   );
   const handleNewThreadClick = (event?: ReactMouseEvent) => {
-    // custom: a new thread starts in the main window (tkstang/space-window)
-    if (sidebarHost) void window.desktopBridge?.revealWindow();
+    // custom: a new thread starts in the Space window, in one of its projects (tkstang/space-window)
+    if (sidebarHost) {
+      const projectRef = resolveSpaceWindowNewThreadProjectRef(scopedProjectGroups, hostedViewed);
+      // The handler reads the main window's route, so it can reuse a draft without navigating here.
+      if (projectRef) {
+        void handleNewThread(projectRef).then((opened) => {
+          if (opened) sidebarHost.open({ kind: "draft", draftId: opened.draftId });
+        });
+      }
+      return;
+    }
     const scopedProjectRef = resolveScopedNewThreadProjectRef({
       shiftKey: event?.shiftKey ?? false,
       scopedProjectGroups:

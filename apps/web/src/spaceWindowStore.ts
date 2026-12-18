@@ -1,8 +1,8 @@
 // Custom (tkstang/space-window): a Space in its own window. See fork/features/space-window.md.
-import type { ScopedThreadRef } from "@t3tools/contracts";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { create } from "zustand";
 
+import type { ThreadRouteTarget } from "./threadRoutes";
 import {
   createPopoutContainer,
   makeNodesWithThisDocument,
@@ -29,15 +29,16 @@ export interface SpaceWindow {
 
 /**
  * Spaces shown in their own window, drawn by this page like a thread pop-out: one fixed Space's
- * sidebar and the thread opened from it. One window per Space; none is remembered or restored.
+ * sidebar and the thread or draft opened from it. One window per Space; none is remembered or
+ * restored.
  */
 export const useSpaceWindowStore = create<{
   readonly windows: ReadonlyArray<SpaceWindow>;
-  /** The thread each window shows, by Space id. Kept apart so a window's entry stays the same. */
-  readonly openThreads: Readonly<Record<string, ScopedThreadRef>>;
+  /** What each window shows, by Space id. Kept apart so a window's entry stays the same. */
+  readonly openTargets: Readonly<Record<string, ThreadRouteTarget>>;
   /** The Space window the user last worked in; null when that is another window. */
   readonly workingSpaceId: string | null;
-}>(() => ({ windows: [], openThreads: {}, workingSpaceId: null }));
+}>(() => ({ windows: [], openTargets: {}, workingSpaceId: null }));
 
 // A closing window keeps its name for a moment, so each window gets a fresh one.
 let openedWindows = 0;
@@ -69,12 +70,12 @@ export function revealSpaceWindow(spaceId: string): boolean {
   return entry !== undefined;
 }
 
-/** Shows the thread in the Space's window; null shows the empty state. */
-export function setSpaceWindowThread(spaceId: string, threadRef: ScopedThreadRef | null): void {
+/** Shows the thread or draft in the Space's window; null shows the empty state. */
+export function setSpaceWindowTarget(spaceId: string, target: ThreadRouteTarget | null): void {
   if (findSpaceWindow(spaceId) === undefined) return;
   useSpaceWindowStore.setState((state) => {
-    const { [spaceId]: _previous, ...rest } = state.openThreads;
-    return { openThreads: threadRef === null ? rest : { ...rest, [spaceId]: threadRef } };
+    const { [spaceId]: _previous, ...rest } = state.openTargets;
+    return { openTargets: target === null ? rest : { ...rest, [spaceId]: target } };
   });
 }
 
@@ -189,10 +190,10 @@ export function closeSpaceWindow(spaceId: string): void {
   const entry = findSpaceWindow(spaceId);
   if (!entry) return;
   useSpaceWindowStore.setState((state) => {
-    const { [spaceId]: _thread, ...openThreads } = state.openThreads;
+    const { [spaceId]: _target, ...openTargets } = state.openTargets;
     return {
       windows: state.windows.filter((candidate) => candidate !== entry),
-      openThreads,
+      openTargets,
       workingSpaceId: state.workingSpaceId === spaceId ? null : state.workingSpaceId,
     };
   });

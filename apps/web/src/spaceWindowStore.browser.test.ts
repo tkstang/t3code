@@ -6,7 +6,7 @@ import { stubGlobal } from "../test/render";
 import {
   closeAllSpaceWindows,
   openSpaceWindow,
-  setSpaceWindowThread,
+  setSpaceWindowTarget,
   useSpaceWindowStore,
 } from "./spaceWindowStore";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
@@ -69,15 +69,15 @@ it("forgets a window the user closes, with its open thread", async () => {
   await openSpaceWindow("work", loadChat);
   await openSpaceWindow("notes", loadChat);
   const work = windowOf("work")!;
-  setSpaceWindowThread("work", {
-    environmentId: EnvironmentId.make("local"),
-    threadId: ThreadId.make("thread-1"),
+  setSpaceWindowTarget("work", {
+    kind: "server",
+    threadRef: { environmentId: EnvironmentId.make("local"), threadId: ThreadId.make("thread-1") },
   });
-  expect(useSpaceWindowStore.getState().openThreads.work).toBeDefined();
+  expect(useSpaceWindowStore.getState().openTargets.work).toBeDefined();
 
   work.window.dispatchEvent(new Event("pagehide"));
   expect(windowOf("work")).toBeUndefined();
-  expect(useSpaceWindowStore.getState().openThreads.work).toBeUndefined();
+  expect(useSpaceWindowStore.getState().openTargets.work).toBeUndefined();
   expect(windowOf("notes")).toBeDefined();
 });
 

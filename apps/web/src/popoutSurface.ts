@@ -1,7 +1,9 @@
 // Custom (tkstang/space-window): the other windows this page draws into, thread pop-outs and Space
 // windows alike, for the app-wide surfaces (menus, dialogs, toasts, clipboard) that pick a window.
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 
+import { type DraftId, type DraftThreadState, useComposerDraftStore } from "./composerDraftStore";
 import {
   focusedSpaceWindow,
   type SpaceWindow,
@@ -14,6 +16,7 @@ import {
   useThreadPopoutStore,
   useWorkingThreadPopout,
 } from "./threadPopoutStore";
+import type { ThreadRouteTarget } from "./threadRoutes";
 
 export type PopoutSurface = ThreadPopout | SpaceWindow;
 
@@ -36,6 +39,30 @@ export function useWorkingPopoutSurface(): PopoutSurface | undefined {
   return popout ?? spaceWindow;
 }
 
+/** A draft's thread is the draft's own until it is sent, then the thread it became. */
+export function resolveTargetThreadRef(
+  target: ThreadRouteTarget | null,
+  draftSession: DraftThreadState | null,
+  draftRedirect: ScopedThreadRef | null,
+): ScopedThreadRef | null {
+  if (target === null) return null;
+  if (target.kind === "server") return target.threadRef;
+  return draftSession === null
+    ? draftRedirect
+    : scopeThreadRef(draftSession.environmentId, draftSession.threadId);
+}
+
+/** The draft a Space window shows, and what it became once sent. */
+export function useSpaceWindowDraft(draftId: DraftId | null) {
+  const session = useComposerDraftStore((store) =>
+    draftId === null ? null : store.getDraftSession(draftId),
+  );
+  const redirect = useComposerDraftStore((store) =>
+    draftId === null ? null : store.getPromotedDraftRedirect(draftId),
+  );
+  return { session, redirect };
+}
+
 /**
  * The thread the surface shows: a pop-out's own, a Space window's open thread (null while it shows
  * none), or `routeThreadRef` for the main window.
@@ -45,11 +72,16 @@ export function useSurfaceThreadRef(
   routeThreadRef: ScopedThreadRef | null,
 ): ScopedThreadRef | null {
   const spaceId = surface !== undefined && "spaceId" in surface ? surface.spaceId : null;
-  const spaceThread = useSpaceWindowStore((state) =>
-    spaceId === null ? null : (state.openThreads[spaceId] ?? null),
+  const spaceTarget = useSpaceWindowStore((state) =>
+    spaceId === null ? null : (state.openTargets[spaceId] ?? null),
+  );
+  const spaceDraft = useSpaceWindowDraft(
+    spaceTarget?.kind === "draft" ? spaceTarget.draftId : null,
   );
   if (surface === undefined) return routeThreadRef;
-  return "threadRef" in surface ? surface.threadRef : spaceThread;
+  return "threadRef" in surface
+    ? surface.threadRef
+    : resolveTargetThreadRef(spaceTarget, spaceDraft.session, spaceDraft.redirect);
 }
 
 export function isPopoutSurfaceOpen(surface: PopoutSurface): boolean {

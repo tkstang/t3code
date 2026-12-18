@@ -6,16 +6,18 @@ import { createContext, use } from "react";
 import type { ThreadRouteTarget } from "~/threadRoutes";
 import { useUiStateStore } from "~/uiStateStore";
 
+import { resolveScopedNewThreadProjectRef } from "../Sidebar.logic";
+
 import type { SidebarSpaceSelection } from "./spaces/sidebarSpaces.logic";
 import { useSidebarSpacesStore } from "./spaces/sidebarSpacesStore";
 
 export interface SidebarHost {
-  /** The thread the window shows, which the sidebar marks open in place of the route's. */
-  readonly openThreadRef: ScopedThreadRef | null;
+  /** The thread or draft the window shows, which the sidebar marks open in place of the route's. */
+  readonly openTarget: ThreadRouteTarget | null;
   /** The open thread for continuations that outlive a render. */
   readonly readOpenThreadRef: () => ScopedThreadRef | null;
   /** Null leaves the window's chat empty. */
-  readonly openThread: (threadRef: ScopedThreadRef | null) => void;
+  readonly open: (target: ThreadRouteTarget | null) => void;
   /** The one Space the sidebar lists, in place of the stored selection and project filter. */
   readonly fixedSpace: {
     readonly name: string;
@@ -29,8 +31,36 @@ export const SidebarHostContext = createContext<SidebarHost | null>(null);
 
 export const useSidebarHost = (): SidebarHost | null => use(SidebarHostContext);
 
-export function hostedRouteTarget(host: SidebarHost): ThreadRouteTarget | null {
-  return host.openThreadRef === null ? null : { kind: "server", threadRef: host.openThreadRef };
+/**
+ * The project a Space window's New thread starts in: the open thread's, when the Space lists it,
+ * or else the Space's first project. Never a picker, which is the main window's.
+ */
+export function resolveSpaceWindowNewThreadProjectRef<
+  TRef extends { readonly environmentId: string; readonly projectId: string },
+>(
+  groups: ReadonlyArray<{
+    readonly environmentId: string;
+    readonly id: string;
+    readonly memberProjectRefs: readonly TRef[];
+  }>,
+  viewed: { readonly environmentId: string; readonly projectId: string } | null,
+): TRef | null {
+  const viewedGroup =
+    viewed === null
+      ? undefined
+      : groups.find((group) =>
+          group.memberProjectRefs.some(
+            (ref) =>
+              ref.environmentId === viewed.environmentId && ref.projectId === viewed.projectId,
+          ),
+        );
+  const group = viewedGroup ?? groups[0];
+  if (group === undefined) return null;
+  return resolveScopedNewThreadProjectRef({
+    shiftKey: false,
+    scopedProjectGroups: [group],
+    viewed,
+  });
 }
 
 /**

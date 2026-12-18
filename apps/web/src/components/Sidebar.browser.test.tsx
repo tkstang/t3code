@@ -1643,7 +1643,7 @@ it("keeps even the open thread out of Unspaced while its group or project belong
 });
 
 // Custom (tkstang/space-window): a Space window's sidebar lists its one Space whatever the main
-// window holds, and opens rows in its own window instead of navigating.
+// window holds, and opens rows and new threads in its own window instead of navigating.
 it("lists a Space window's fixed Space and opens a row there, leaving the route alone", async () => {
   using stack = new DisposableStack();
   const original = useSidebarSpacesStore.getState();
@@ -1660,12 +1660,16 @@ it("lists a Space window's fixed Space and opens a row there, leaving the route 
   vi.mocked(useProjects).mockReturnValue([web, work]);
   vi.mocked(useQuietThreadShells).mockReturnValue([routeThread, spaceThread]);
   vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: routeThreadRef });
+  const draftId = DraftId.make("space-draft");
+  const startThread = vi
+    .fn()
+    .mockResolvedValue({ draftId, threadId: ThreadId.make("space-draft-thread") });
   vi.mocked(useHandleNewThread).mockReturnValue({
     activeDraftThread: null,
     activeThread: null,
     defaultProjectRef: null,
     defaultProjectFallbackReady: true,
-    handleNewThread: vi.fn(),
+    handleNewThread: startThread,
     routeDraftId: null,
     routeThreadRef,
   });
@@ -1673,11 +1677,11 @@ it("lists a Space window's fixed Space and opens a row there, leaving the route 
     spaces: [{ id: "pmc", name: "PMC", projectKeys: ["local:/projects/work"] }],
     selection: null,
   });
-  const openThread = vi.fn();
+  const open = vi.fn();
   const host: SidebarHost = {
-    openThreadRef: null,
+    openTarget: null,
     readOpenThreadRef: () => null,
-    openThread,
+    open,
     fixedSpace: {
       name: "PMC",
       selection: { spaceId: "pmc", appliedKeys: ["local:/projects/work"] },
@@ -1703,8 +1707,14 @@ it("lists a Space window's fixed Space and opens a row there, leaving the route 
     .not.toBeInTheDocument();
 
   await screen.getByText("Thread 1").first().click();
-  expect(openThread).toHaveBeenCalledWith(
-    scopeThreadRef(spaceThread.environmentId, spaceThread.id),
-  );
+  expect(open).toHaveBeenCalledWith({
+    kind: "server",
+    threadRef: scopeThreadRef(spaceThread.environmentId, spaceThread.id),
+  });
   expect(navigate).not.toHaveBeenCalled();
+
+  // Thomas, 2026-12-18: New thread starts a draft here, in the Space's project.
+  await userEvent.click(screen.getByRole("button", { name: "New thread", exact: true }));
+  expect(startThread).toHaveBeenCalledExactlyOnceWith(scopeProjectRef(work.environmentId, work.id));
+  await vi.waitFor(() => expect(open).toHaveBeenLastCalledWith({ kind: "draft", draftId }));
 });

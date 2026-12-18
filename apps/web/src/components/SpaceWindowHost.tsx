@@ -20,10 +20,11 @@ import { OwnerWindowContext } from "../lib/ownerWindow";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { usePanelAnimationSettings } from "../panelAnimations";
 import type { AppRouter } from "../router";
+import { resolveTargetThreadRef, useSpaceWindowDraft } from "../popoutSurface";
 import {
   closeAllSpaceWindows,
   closeSpaceWindow,
-  setSpaceWindowThread,
+  setSpaceWindowTarget,
   type SpaceWindow,
   useSpaceWindowStore,
 } from "../spaceWindowStore";
@@ -31,10 +32,11 @@ import { useQuietThreadShell } from "../state/entities";
 import { useEnvironmentShellStatus } from "../state/shell";
 import { environmentThreadShells, useEnvironmentThread } from "../state/threads";
 import { revealThreadPopout, useThreadPopout } from "../threadPopoutStore";
+import { useComposerDraftStore } from "../composerDraftStore";
 import {
   isThreadRouteSnapshotAuthoritative,
-  resolveThreadRouteRef,
   resolveThreadRouteRenderState,
+  resolveThreadRouteTarget,
 } from "../threadRoutes";
 import type { ChatComposerHandle } from "./chat/ChatComposer";
 import { ConfirmDialogHost } from "./ConfirmDialogHost";
@@ -51,14 +53,16 @@ import { Sidebar, SidebarProvider } from "./ui/sidebar";
 
 /**
  * The router as a Space window uses it. A thread opens in this window, or in its own pop-out if it
- * has one; any other place is the main window's, which comes to the front.
+ * has one, and so does a draft; any other place is the main window's, which comes to the front.
  */
 function createSpaceWindowRouter(router: AppRouter, spaceId: string): AppRouter {
   const navigate = (options: NavigateOptions) => {
     const location = router.buildLocation(options);
-    const threadRef = resolveThreadRouteRef(router.matchRoutes(location).at(-1)?.params ?? {});
-    if (threadRef !== null) {
-      if (!revealThreadPopout(threadRef)) setSpaceWindowThread(spaceId, threadRef);
+    const target = resolveThreadRouteTarget(router.matchRoutes(location).at(-1)?.params ?? {});
+    if (target !== null) {
+      if (target.kind === "draft" || !revealThreadPopout(target.threadRef)) {
+        setSpaceWindowTarget(spaceId, target);
+      }
       return Promise.resolve();
     }
     void window.desktopBridge?.revealWindow();
@@ -170,7 +174,21 @@ function SpaceWindowView({ entry }: { readonly entry: SpaceWindow }) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the window's key scopes and area focus, and stops them when it closes
   useEffect(() => startPopoutWindow(entry.window), [entry.window]);
 
-  const openThreadRef = useSpaceWindowStore((state) => state.openThreads[spaceId] ?? null);
+  const openTarget = useSpaceWindowStore((state) => state.openTargets[spaceId] ?? null);
+  const draftId = openTarget?.kind === "draft" ? openTarget.draftId : null;
+  const draft = useSpaceWindowDraft(draftId);
+  const hiddenThreadKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
+  // As the main window's draft route does, never mount a draft whose thread is live and hidden.
+  const shownDraft =
+    draft.session !== null &&
+    !hiddenThreadKeys.has(
+      threadKey({ environmentId: draft.session.environmentId, threadId: draft.session.threadId }),
+    )
+      ? draft.session
+      : null;
+  // A sent draft is its thread now; it stays this window's open item until another replaces it.
+  const openThreadRef =
+    draft.session === null ? resolveTargetThreadRef(openTarget, null, draft.redirect) : null;
   // As a thread pop-out does, leave a thread that was deleted, archived or hidden.
   const shell = useQuietThreadShell(openThreadRef);
   const shellStatus = useEnvironmentShellStatus(openThreadRef?.environmentId ?? null);
@@ -178,7 +196,6 @@ function SpaceWindowView({ entry }: { readonly entry: SpaceWindow }) {
     openThreadRef !== null && shell === null ? openThreadRef.environmentId : null,
     openThreadRef !== null && shell === null ? openThreadRef.threadId : null,
   );
-  const hiddenThreadKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
   const threadGone =
     openThreadRef !== null &&
     (hiddenThreadKeys.has(threadKey(openThreadRef)) ||
@@ -194,9 +211,18 @@ function SpaceWindowView({ entry }: { readonly entry: SpaceWindow }) {
 
   if (fixed === null) return null;
   const host: SidebarHost = {
-    openThreadRef: shownThreadRef,
-    readOpenThreadRef: () => useSpaceWindowStore.getState().openThreads[spaceId] ?? null,
-    openThread: (threadRef) => setSpaceWindowThread(spaceId, threadRef),
+    openTarget: shownDraft !== null || shownThreadRef !== null ? openTarget : null,
+    readOpenThreadRef: () => {
+      const target = useSpaceWindowStore.getState().openTargets[spaceId] ?? null;
+      if (target?.kind !== "draft") return resolveTargetThreadRef(target, null, null);
+      const drafts = useComposerDraftStore.getState();
+      return resolveTargetThreadRef(
+        target,
+        drafts.getDraftSession(target.draftId),
+        drafts.getPromotedDraftRedirect(target.draftId),
+      );
+    },
+    open: (target) => setSpaceWindowTarget(spaceId, target),
     fixedSpace: { name: fixed.space.name, selection: fixed.selection, scopeKeys: fixed.scopeKeys },
   };
 
@@ -243,7 +269,15 @@ function SpaceWindowView({ entry }: { readonly entry: SpaceWindow }) {
                   </SidebarProvider>
                 </SidebarHostContext>
                 <div className="flex min-w-0 flex-1 flex-col border-l border-border">
-                  {shownThreadRef === null ? (
+                  {shownDraft !== null && draftId !== null ? (
+                    <ChatView
+                      key={draftId}
+                      draftId={draftId}
+                      environmentId={shownDraft.environmentId}
+                      threadId={shownDraft.threadId}
+                      routeKind="draft"
+                    />
+                  ) : shownThreadRef === null ? (
                     <Empty className="flex-1">
                       <EmptyHeader>
                         <EmptyTitle>{`Pick a thread`}</EmptyTitle>
@@ -252,7 +286,9 @@ function SpaceWindowView({ entry }: { readonly entry: SpaceWindow }) {
                   ) : poppedOut ? (
                     <PoppedOutThreadState threadRef={shownThreadRef} />
                   ) : (
+                    // A sent draft keeps its key, so its chat is not drawn again.
                     <ChatView
+                      key={draftId ?? undefined}
                       environmentId={shownThreadRef.environmentId}
                       threadId={shownThreadRef.threadId}
                       routeKind="server"
