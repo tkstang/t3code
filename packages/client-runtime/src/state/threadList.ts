@@ -173,6 +173,11 @@ export interface PartitionThreadListInput<T extends PartitionableThread> {
   /** Settled threads with queued offline outbox messages stay out of Settled. */
   readonly queuedThreadKeys?: ReadonlySet<string> | undefined;
   readonly workingShelfEnabled?: boolean | undefined;
+  /**
+   * Pinned threads and group members also wait in Working, one thread at a time. Each keeps its
+   * place in Pinned or its group while it works, so it returns to that exact place.
+   */
+  readonly workingIncludesPinnedAndGrouped?: boolean | undefined;
   /** Boring mode: sort active threads by user's latest message instead of order key. */
   readonly sortActiveBySend?: boolean | undefined;
   readonly isWorking?: ((thread: T) => boolean) | undefined;
@@ -195,6 +200,12 @@ export interface ThreadListPartition<T> {
   readonly settledThreads: readonly T[];
   readonly searchableThreads: readonly T[];
   readonly nextSnoozeWakeAt: string | null;
+  /**
+   * Pinned and Active in order, also listing the working threads that keep a place there. Equal to
+   * `pinnedThreads` and `activeThreads` unless `workingIncludesPinnedAndGrouped` is set.
+   */
+  readonly pinnedPlaces: readonly T[];
+  readonly activePlaces: readonly T[];
 }
 
 export function partitionThreadList<T extends PartitionableThread>(
@@ -206,6 +217,7 @@ export function partitionThreadList<T extends PartitionableThread>(
     delegatedUnderParent: input.delegatedUnderParent,
   });
   const workingShelfEnabled = input.workingShelfEnabled === true;
+  const workingTakesAll = workingShelfEnabled && input.workingIncludesPinnedAndGrouped === true;
   const checkWorking = input.isWorking ?? isThreadWorking;
   const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
   const pinned: T[] = [];
@@ -232,34 +244,66 @@ export function partitionThreadList<T extends PartitionableThread>(
     const isSnoozed = effectiveSnoozed(thread, { now: input.now });
     const isSettled = thread.settledOverride === "settled" && queuedThreadKeys?.has(key) !== true;
     const isPinned = thread.pinnedAt != null;
-    const section = resolveThreadListSection({
-      snoozed: isSnoozed,
-      settled: isSettled,
-      pinned: isPinned,
-      // A group stays in place while its members work, so its threads never wait in Working.
-      working:
+    const isWorking = workingTakesAll
+      ? !isSnoozed && !isSettled && checkWorking(thread)
+      : // A group stays in place while its members work, so its threads never wait in Working.
         !isSnoozed &&
         !isSettled &&
         !isPinned &&
         workingShelfEnabled &&
         !thread.group &&
-        checkWorking(thread),
+        checkWorking(thread);
+    const section = resolveThreadListSection({
+      snoozed: isSnoozed,
+      settled: isSettled,
+      pinned: isPinned && !isWorking,
+      working: isWorking,
     });
     pushToSection(section, thread, pinned, active, working, snoozed, settled);
   }
 
-  placePinnedGroups(pinned, active);
-  const pinnedThreads = adjacentGroupMembers(sortPinnedThreadsByOrderKey(pinned));
+  // A working thread keeps its place: it holds its pinned group in Pinned, and it is sorted with
+  // the section it left, then left out, so its group and the rows around it do not move.
+  const pinnedWorking = workingTakesAll ? working.filter((thread) => thread.pinnedAt != null) : [];
+  placePinnedGroups(pinned, active, pinnedWorking);
+  const pinnedGroups = new Set(
+    [...pinned, ...pinnedWorking].flatMap((thread) => (thread.group ? [thread.group.id] : [])),
+  );
+  // An unpinned working member of a pinned group holds a place in that group too.
+  const pinnedAway = workingTakesAll
+    ? working.filter(
+        (thread) =>
+          thread.pinnedAt != null || (thread.group != null && pinnedGroups.has(thread.group.id)),
+      )
+    : [];
+  const activeWorking = workingTakesAll
+    ? working.filter(
+        (thread) => thread.group && thread.pinnedAt == null && !pinnedGroups.has(thread.group.id),
+      )
+    : [];
+  const pinnedPlaces = adjacentGroupMembers(
+    sortPinnedThreadsByOrderKey([...pinned, ...pinnedAway]),
+  );
   // Project folders show flat rows, so hidden groups must not change send order.
-  const activeThreads = input.sortActiveBySend
-    ? sortWorkingThreadsBySend(active)
+  const activePlaces = input.sortActiveBySend
+    ? sortWorkingThreadsBySend([...active, ...activeWorking])
     : adjacentGroupMembers(
         workingShelfEnabled
-          ? sortInboxThreadsByReturn(active, input.inboxReturnAt, visibleThreads)
+          ? sortInboxThreadsByReturn(
+              [...active, ...activeWorking],
+              input.inboxReturnAt,
+              visibleThreads,
+            )
           : sortActiveThreadsByOrderKey(active, undefined, visibleThreads),
         true,
       );
-  const workingThreads = adjacentGroupMembers(sortWorkingThreadsBySend(working), true);
+  const awayAtWork = new Set<T>([...pinnedAway, ...activeWorking]);
+  const withoutAway = (threads: readonly T[]) =>
+    awayAtWork.size === 0 ? threads : threads.filter((thread) => !awayAtWork.has(thread));
+  const pinnedThreads = withoutAway(pinnedPlaces);
+  const activeThreads = withoutAway(activePlaces);
+  // A shelf that takes every working thread lists them by latest send alone, groups or not.
+  const workingThreads = adjacentGroupMembers(sortWorkingThreadsBySend(working), !workingTakesAll);
   const snoozedByWake = sortSnoozedThreads(snoozed);
   const snoozedThreads = adjacentGroupMembers(snoozedByWake, true);
   // Settled stays in settled order: the shelf pages by thread, then gathers each page's groups.
@@ -283,6 +327,8 @@ export function partitionThreadList<T extends PartitionableThread>(
       ...settledThreads,
     ],
     nextSnoozeWakeAt,
+    pinnedPlaces,
+    activePlaces,
   };
 }
 
