@@ -103,3 +103,5 @@ Upgrade checks in the combined app:
 Conflicts that needed judgment when the feature moved to a new nightly (`fork/dry-run.sh` prints these).
 
 - **6288** (2026-12-15), `threadList.ts`: upstream #55980 lists project-folder rows flat, in send order. Kept that for `sortActiveBySend` and applied it to `activePlaces`, which also holds the working rows away in the shelf. `threadList.test.ts`: upstream added a file of the same name; both suites now live in it.
+- **6431** (2026-12-18), `threadInbox.ts`: upstream rewrote `createInboxReturnTracker` around cached per-thread state and a `moved` check. Re-applied `pinnedThreadsWork` in its `excluded` test only.
+- **6431** (2026-12-18), `Sidebar.tsx`: upstream builds the drag-order keys only during a drag, in `deriveSidebarReorderKeys`. This branch's stored and stand-in keys (`pinnedStoredKeysById`, `activeBaseKeysById`, the `standInGroupLeadKeys` maps) moved into it, sorted over `activePlaces`, and its reorderable check keeps the `listedThreadByKey` fallback for members in a closed shelf.
