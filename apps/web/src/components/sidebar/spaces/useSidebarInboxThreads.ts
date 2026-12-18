@@ -38,7 +38,7 @@ export function useSidebarInboxThreads(input: {
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly isSearching: boolean;
   readonly routeThreadKey: string | null;
-  readonly spaceReveal: Pick<SpaceRouteReveal, "includes" | "revealOpenThread">;
+  readonly spaceReveal: Pick<SpaceRouteReveal, "includes">;
   /** The project's display name as the sidebar shows it, which project rules test. */
   readonly projectNamesOf: (thread: EnvironmentThreadShell) => ReadonlyArray<string>;
 }) {
@@ -65,10 +65,17 @@ export function useSidebarInboxThreads(input: {
         routeThreadKey: input.routeThreadKey,
         describe: identity,
       });
+  const { includes } = input.spaceReveal;
+  // Rows a held Space leaves out, the open thread included: it lists on its own, outside folders.
+  const outsideSpace = new Set(
+    includes ? input.threads.filter((thread) => !includes(thread)).map(threadKey) : [],
+  );
   // Checkouts with a row that still lists: the open thread, a thread waiting on the user, or any
   // row of a checkout that is not hidden itself while another checkout of its project is.
   const listedProjects = new Set(
-    listed.filter((row) => !filtered.has(row.key)).map((row) => row.projectKey),
+    listed
+      .filter((row) => !filtered.has(row.key) && !outsideSpace.has(row.key))
+      .map((row) => row.projectKey),
   );
   const foldersFiltered = !options.automationsOnly && !showHiddenProjects;
   const result = {
@@ -100,7 +107,6 @@ export function useSidebarInboxThreads(input: {
       );
     },
   };
-  const { includes } = input.spaceReveal;
   if (!includes) {
     return {
       ...result,
@@ -110,17 +116,13 @@ export function useSidebarInboxThreads(input: {
           : ({ hiddenKeys: filtered, automationKeys: filtered } satisfies SidebarInboxHiding),
     };
   }
-  // An empty Space lists nothing; a revealed out-of-Space thread lists alone.
+  // An empty Space lists nothing. An open thread the Space leaves out lists on its own, below
+  // Needs Input (`resolveSpaceVisitor`), so it leaves its folder and group here too.
   const hiddenKeys = new Set(filtered);
   const counted = new Set(filtered);
-  for (const thread of input.threads) {
-    const key = threadKey(thread);
-    if (input.spaceReveal.revealOpenThread && !input.isSearching && key === input.routeThreadKey)
-      continue;
-    if (!includes(thread)) {
-      counted.delete(key);
-      hiddenKeys.add(key);
-    }
+  for (const key of outsideSpace) {
+    counted.delete(key);
+    hiddenKeys.add(key);
   }
   return {
     ...result,

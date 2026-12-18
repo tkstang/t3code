@@ -554,6 +554,22 @@ export function resolveRowMemberScope<G extends SpaceRevealGroup>(input: {
 }
 
 /**
+ * Custom (tkstang/space-visitor): the open thread a held Space leaves out, listed on its own
+ * below Needs Input instead of in its folder and group, whether a Space switch, history, a link
+ * or the palette brought it there. Unspaced never lists one, and search lists matches in place.
+ */
+export function resolveSpaceVisitor<T extends SpaceRow>(input: {
+  readonly includes: ((row: SpaceRow) => boolean) | null;
+  readonly revealOpenThread: boolean;
+  readonly isSearching: boolean;
+  readonly routeThread: T | undefined;
+}): T | undefined {
+  const { includes, routeThread } = input;
+  if (includes === null || !input.revealOpenThread || input.isSearching) return undefined;
+  return routeThread !== undefined && !includes(routeThread) ? routeThread : undefined;
+}
+
+/**
  * Threads waiting on the user in each Space, by Space id, for the Space bar's badges. A thread
  * counts where the Space's own view would list it: the held Space's membership, without the rows
  * the automation filter hides.
