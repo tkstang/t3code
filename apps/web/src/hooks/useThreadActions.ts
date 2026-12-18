@@ -72,6 +72,7 @@ import { formatWorktreePathForDisplay, getOrphanedWorktreePathForThread } from "
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { useClientSettings } from "./useSettings";
 // Fork: split panes. A split that keeps another pane takes the route when its routed thread goes.
+import { readSpaceWindowRouteTarget, setSpaceWindowRouteTarget } from "../spaceWindowStore";
 import { splitTakesRouteOnRemoval } from "../splitPanes/splitPanesStore";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { showThreadUndoNotice } from "./showThreadUndoNotice";
@@ -443,6 +444,11 @@ export function useThreadActions() {
     };
   };
   const getCurrentRouteThreadRef = () => {
+    // custom: a Space window's open item stands in for its route (tkstang/space-window)
+    const spaceWindowTarget = readSpaceWindowRouteTarget(router);
+    if (spaceWindowTarget !== undefined) {
+      return spaceWindowTarget?.kind === "server" ? spaceWindowTarget.threadRef : null;
+    }
     const currentRouteParams = router.state.matches[router.state.matches.length - 1]?.params ?? {};
     return resolveThreadRouteRef(currentRouteParams);
   };
@@ -811,6 +817,11 @@ export function useThreadActions() {
     clearTerminalUiState(threadRef);
     clearDeletedThreadPanelState(threadRef);
 
+    // custom: a Space window empties instead of sending the main window home (tkstang/space-window)
+    const leaveForHome = () =>
+      setSpaceWindowRouteTarget(router, null)
+        ? Promise.resolve()
+        : router.navigate({ to: "/", replace: true });
     if (shouldNavigateToFallback && !navigatedDuringDelete) {
       const fallbackThread = fallbackThreadId
         ? readThreadShell(scopeThreadRef(threadRef.environmentId, fallbackThreadId))
@@ -824,7 +835,7 @@ export function useThreadActions() {
               ),
               replace: true,
             })
-          : router.navigate({ to: "/", replace: true }),
+          : leaveForHome(),
       );
     }
 

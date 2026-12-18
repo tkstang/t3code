@@ -50,7 +50,7 @@ import { peekT3ProjectFile, readT3ProjectFile } from "../lib/t3ProjectFileDefaul
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentSummaries } from "../state/presentation";
 import { environmentServerConfigsAtom } from "../state/server";
-import { readSpaceWindowRouteTarget } from "../spaceWindowStore";
+import { readSpaceWindowRouteTarget, useSpaceWindowRouteTarget } from "../spaceWindowStore";
 import { resolveThreadRouteTarget } from "../threadRoutes";
 import { legacyProjectCwdPreferenceKey, useUiStateStore } from "../uiStateStore";
 import { getClientSettings, useClientSettings } from "./useSettings";
@@ -492,7 +492,10 @@ export function useHandleNewThread() {
   const defaultProjectFallbackReady = useAtomValue(
     defaultProjectFallbackReadyAtom(lastUsedProjectKey),
   );
-  const routeTarget = useThreadRouteTarget();
+  // custom: a Space window's open item stands in for its route (tkstang/space-window)
+  const spaceWindowTarget = useSpaceWindowRouteTarget(useRouter());
+  const mainRouteTarget = useThreadRouteTarget();
+  const routeTarget = spaceWindowTarget === undefined ? mainRouteTarget : spaceWindowTarget;
   const routeThreadRef = routeTarget?.kind === "server" ? routeTarget.threadRef : null;
   const routeDraftId = routeTarget?.kind === "draft" ? routeTarget.draftId : null;
   const activeThread = useQuietThreadShell(routeThreadRef);

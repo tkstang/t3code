@@ -1,7 +1,9 @@
 // Custom (tkstang/space-window): a Space in its own window. See fork/features/space-window.md.
+import type { ScopedThreadRef } from "@t3tools/contracts";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { create } from "zustand";
 
+import { useComposerDraftStore } from "./composerDraftStore";
 import type { ThreadRouteTarget } from "./threadRoutes";
 import {
   createPopoutContainer,
@@ -77,6 +79,19 @@ export function registerSpaceWindowRouter(router: object, spaceId: string): void
   spaceWindowRouters.set(router, spaceId);
 }
 
+/** A sent draft stands for the thread it became, as the main window's draft route redirects. */
+function sentDraftTarget(target: ThreadRouteTarget, sentTo: ScopedThreadRef | null) {
+  return sentTo === null ? target : ({ kind: "server", threadRef: sentTo } as const);
+}
+
+function readSentTo(target: ThreadRouteTarget | null | undefined): ScopedThreadRef | null {
+  if (target?.kind !== "draft") return null;
+  const drafts = useComposerDraftStore.getState();
+  return drafts.getDraftSession(target.draftId) === null
+    ? drafts.getPromotedDraftRedirect(target.draftId)
+    : null;
+}
+
 /**
  * What the Space window `router` belongs to shows, which stands in for its route; undefined for
  * any other router. Its `state` is still the main window's.
@@ -84,7 +99,31 @@ export function registerSpaceWindowRouter(router: object, spaceId: string): void
 export function readSpaceWindowRouteTarget(router: object): ThreadRouteTarget | null | undefined {
   const spaceId = spaceWindowRouters.get(router);
   if (spaceId === undefined) return undefined;
-  return useSpaceWindowStore.getState().openTargets[spaceId] ?? null;
+  const target = useSpaceWindowStore.getState().openTargets[spaceId] ?? null;
+  return target === null ? null : sentDraftTarget(target, readSentTo(target));
+}
+
+/** `readSpaceWindowRouteTarget` for render. */
+export function useSpaceWindowRouteTarget(router: object): ThreadRouteTarget | null | undefined {
+  const spaceId = spaceWindowRouters.get(router);
+  const target = useSpaceWindowStore((state) =>
+    spaceId === undefined ? undefined : (state.openTargets[spaceId] ?? null),
+  );
+  const draftId = target?.kind === "draft" ? target.draftId : null;
+  const sentTo = useComposerDraftStore((store) =>
+    draftId !== null && store.getDraftSession(draftId) === null
+      ? store.getPromotedDraftRedirect(draftId)
+      : null,
+  );
+  return target == null ? target : sentDraftTarget(target, sentTo);
+}
+
+/** Shows `target` in the Space window `router` belongs to; false for any other router. */
+export function setSpaceWindowRouteTarget(router: object, target: ThreadRouteTarget | null) {
+  const spaceId = spaceWindowRouters.get(router);
+  if (spaceId === undefined) return false;
+  setSpaceWindowTarget(spaceId, target);
+  return true;
 }
 
 /** Shows the thread or draft in the Space's window; null shows the empty state. */
