@@ -15,6 +15,8 @@ import { useMessages } from "gt-react";
 
 import { orderItemsByPreferredIds } from "../components/Sidebar.logic";
 import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
+import { resolveEnvironmentNickname } from "../components/sidebar/spaces/sidebarSpaces.logic";
+import { useSidebarSpacesStore } from "../components/sidebar/spaces/sidebarSpacesStore";
 import { useEnvironmentIdentities, usePrimaryEnvironmentId } from "../state/environments";
 import { useProjects } from "../state/entities";
 import { environmentProjects } from "../state/projects";
@@ -165,7 +167,17 @@ export function sortLogicalProjectsByRanks<
     .map(({ project }) => project);
 }
 
-export function useSidebarProjectGroups(excludedEnvironmentIds?: ReadonlySet<EnvironmentId>) {
+/**
+ * `environmentNicknames`: label environments with their sidebar-only nicknames (custom,
+ * tkstang/sidebar-attention). Only the sidebar itself sets it; settings and pickers keep real names.
+ */
+export function useSidebarProjectGroups(
+  options: {
+    readonly environmentNicknames?: boolean;
+    readonly excludedEnvironmentIds?: ReadonlySet<EnvironmentId>;
+  } = {},
+) {
+  const { excludedEnvironmentIds } = options;
   const projects = useProjects();
   const projectOrder = useUiStateStore((store) => store.projectOrder);
   const sortOrder = useClientSettings((s) => s.sidebarProjectSortOrder);
@@ -173,6 +185,7 @@ export function useSidebarProjectGroups(excludedEnvironmentIds?: ReadonlySet<Env
   const groupingSettings = useClientSettings(selectProjectGroupingSettings);
   const environments = useEnvironmentIdentities();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const nicknames = useSidebarSpacesStore((state) => state.environmentNicknames);
   const resolve = useMessages();
   const orderedProjects = orderItemsByPreferredIds({
     items: projects,
@@ -184,7 +197,15 @@ export function useSidebarProjectGroups(excludedEnvironmentIds?: ReadonlySet<Env
     ],
   });
   const labels = new Map(
-    environments.map((environment) => [environment.environmentId, environment.label] as const),
+    environments.map(
+      (environment) =>
+        [
+          environment.environmentId,
+          options.environmentNicknames
+            ? resolveEnvironmentNickname(nicknames, environment.environmentId, environment.label)
+            : environment.label,
+        ] as const,
+    ),
   );
   const unsortedGroups = buildSidebarProjectSnapshots(
     {

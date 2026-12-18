@@ -6,13 +6,15 @@ import { useSidebarProjectGroups } from "~/hooks/useSidebarProjectGroups";
 import { useQuietThreadShells } from "~/state/entities";
 import { useSidebarSpacesStore } from "../sidebar/spaces/sidebarSpacesStore";
 import { Button } from "../ui/button";
+import { Switch } from "../ui/switch";
 import { SettingsPageContainer, SettingsSection } from "./settingsLayout";
 
 const inputStyle =
   "h-8 min-w-0 rounded-md border border-input bg-background px-2.5 text-sm outline-none focus-visible:ring-inset focus-visible:ring-2 focus-visible:ring-ring";
 
 export function SpacesSettingsPanel() {
-  const projects = pickableProjectGroups(useSidebarProjectGroups());
+  const projectGroups = useSidebarProjectGroups();
+  const projects = pickableProjectGroups(projectGroups);
   const threads = useQuietThreadShells();
   const groups = new Map<string, string>();
   for (const thread of threads) {
@@ -24,6 +26,8 @@ export function SpacesSettingsPanel() {
         projects={new Map(projects.map((p) => [p.projectKey, p.displayName]))}
         groups={groups}
       />
+      <AutomationsSpaceSection />
+      <SpaceSwitchingSection />
     </SettingsPageContainer>
   );
 }
@@ -249,6 +253,40 @@ function SpaceEditor({
           </>
         )}
       </div>
+    </SettingsSection>
+  );
+}
+
+function AutomationsSpaceSection() {
+  const enabled = useSidebarSpacesStore((state) => state.automationsSpaceEnabled);
+  const setEnabled = useSidebarSpacesStore((state) => state.setAutomationsSpaceEnabled);
+  return (
+    <SettingsSection
+      id="automations-space"
+      title="Automations Space"
+      description="A pill at the end of the Space bar that lists every automation, whatever the Filters and hidden rules say."
+    >
+      <label className="flex items-center justify-between gap-3 p-3 text-sm">
+        Show the Automations pill
+        <Switch checked={enabled} onCheckedChange={(checked) => setEnabled(checked === true)} />
+      </label>
+    </SettingsSection>
+  );
+}
+
+function SpaceSwitchingSection() {
+  const enabled = useSidebarSpacesStore((state) => state.swipeEnabled);
+  const setEnabled = useSidebarSpacesStore((state) => state.setSwipeEnabled);
+  return (
+    <SettingsSection
+      id="space-switching"
+      title="Switching Spaces"
+      description="Swipe sideways over the sidebar to move between Spaces. Ctrl+Alt+arrows and Ctrl+Alt+0–9 work either way."
+    >
+      <label className="flex items-center justify-between gap-3 p-3 text-sm">
+        Swipe to switch Spaces
+        <Switch checked={enabled} onCheckedChange={(checked) => setEnabled(checked === true)} />
+      </label>
     </SettingsSection>
   );
 }

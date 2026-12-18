@@ -72,6 +72,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import {
   AuthOrchestrationOperateScope,
+  type ContextMenuItem,
   type ContextMenuSource,
   type ScopedThreadRef,
   type ThreadGroup,
@@ -278,13 +279,17 @@ import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { SidebarProjectScopeMenu } from "./sidebar/SidebarProjectScopeMenu";
 // custom: Spaces + automation filter (tkstang/spaces-poc)
 import { projectSpaceActions } from "./sidebar/spaces/SpaceMembershipMenu";
+import { projectHideActions, threadHideActions } from "./sidebar/spaces/hideMenuActions";
 import { SidebarSpaceBar } from "./sidebar/spaces/SidebarSpaceBar";
+import { SidebarStatusStrip } from "./sidebar/SidebarStatusStrip";
 import { hideSidebarInboxRows } from "./sidebar/spaces/automationThreads.logic";
 import {
   useSidebarInboxThreads,
   type SidebarInboxHiding,
 } from "./sidebar/spaces/useSidebarInboxThreads";
 import { useSpaceRouteReveal } from "./sidebar/spaces/useSpaceRouteReveal";
+import { resolveEnvironmentNickname } from "./sidebar/spaces/sidebarSpaces.logic";
+import { useSidebarSpacesStore } from "./sidebar/spaces/sidebarSpacesStore";
 import {
   composerDraftHasUserContent,
   DraftId,
@@ -672,6 +677,12 @@ function useSidebarThreads(input: {
     input.inboxHiding,
     threadShellKey,
   );
+  // custom: the Space badges and status strip count every Space (tkstang/sidebar-attention).
+  const everySpace = partitionEverySpace({
+    threads,
+    delegatedUnderParent,
+    clockKey: `${snoozeWakeClock}:${inboxReturnsVersion}`,
+  });
 
   const {
     needsInputThreads,
@@ -771,6 +782,7 @@ function useSidebarThreads(input: {
   return {
     ...partition,
     workingShelfEnabled,
+    everySpace,
     threads,
     searchableThreads:
       optimisticDrop === null
@@ -943,6 +955,47 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
   };
 }
 
+/**
+ * Custom (tkstang/sidebar-attention): Needs Input and Working across every Space, without the
+ * project scope, for the Space badges and the status strip. Sections follow the list's own rules
+ * whether or not the list shows them. The clock key repartitions it like the list.
+ */
+function partitionEverySpace(input: {
+  readonly threads: readonly EnvironmentThreadShell[];
+  readonly delegatedUnderParent: ReadonlySet<string>;
+  readonly clockKey: string;
+}) {
+  const partition = partitionThreadList({
+    threads: input.threads,
+    now: new Date().toISOString(),
+    delegatedUnderParent: input.delegatedUnderParent,
+    workingShelfEnabled: true,
+    workingIncludesPinnedAndGrouped: true,
+    needsInputEnabled: true,
+    isWorking: inboxReturns.isWorking,
+  });
+  return {
+    needsInputThreads: partition.needsInputThreads,
+    workingThreads: partition.workingThreads,
+  };
+}
+
+/** Custom (tkstang/sidebar-attention): puts an item in the thread menu's group above Archive. */
+function insertBeforeArchive<A extends string, B extends string>(
+  item: ContextMenuItem<A>,
+  items: ReadonlyArray<ContextMenuItem<B>>,
+): ReadonlyArray<ContextMenuItem<A | B>> {
+  const index = items.findIndex((candidate) => candidate.id === "archive");
+  if (index < 0) return [...items, { ...item, separatorBefore: true }];
+  const archive = items[index]!;
+  return [
+    ...items.slice(0, index),
+    { ...item, separatorBefore: archive.separatorBefore ?? false },
+    { ...archive, separatorBefore: false },
+    ...items.slice(index + 1),
+  ];
+}
+
 function isOptimisticDropReleased(input: {
   readonly optimisticDrop: SidebarOptimisticDrop;
   readonly threads: readonly EnvironmentThreadShell[];
@@ -1042,11 +1095,26 @@ function useSidebarLookups(excludedEnvironmentIds: ReadonlySet<EnvironmentId>) {
       ? allServerConfigs
       : new Map([...allServerConfigs].filter(([id]) => !excludedEnvironmentIds.has(id)));
   const providerEntriesByEnvironment = useAtomValue(sidebarProviderEntriesAtom);
-  const projectGroups = useSidebarProjectGroups(excludedEnvironmentIds);
+  // custom: the sidebar names environments by their sidebar-only nicknames (tkstang/sidebar-attention)
+  const projectGroups = useSidebarProjectGroups({
+    environmentNicknames: true,
+    excludedEnvironmentIds,
+  });
   const groupingSettings = useClientSettings(selectProjectGroupingSettings);
   const projectIconFallbacksByKey = useAtomValue(projectIconFallbacksByKeyAtom(groupingSettings));
+  const environmentNicknames = useSidebarSpacesStore((state) => state.environmentNicknames);
   const environmentLabelById = new Map(
-    environments.map((environment) => [environment.environmentId, environment.label] as const),
+    environments.map(
+      (environment) =>
+        [
+          environment.environmentId,
+          resolveEnvironmentNickname(
+            environmentNicknames,
+            environment.environmentId,
+            environment.label,
+          ),
+        ] as const,
+    ),
   );
   const projectByKey = new Map(
     projects.map((project) => [`${project.environmentId}:${project.id}`, project] as const),
@@ -1544,6 +1612,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const api = readLocalApi();
       if (!api) return;
       const spaceActions = projectSpaceActions(group);
+      // custom: hide the project, or a rule for projects like it (tkstang/sidebar-attention)
+      const hideActions = projectHideActions(group, () => {
+        if (isMobile) setOpenMobile(false);
+        void router.navigate({ to: "/settings/sidebar", hash: "hidden-threads" });
+      });
       void (async () => {
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
@@ -1558,6 +1631,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   ]
                 : []),
               ...(!group.archived ? [spaceActions.item] : []),
+              ...hideActions.items,
               { id: "project-settings", label: gt`Project settings`, icon: "settings" },
             ],
             position,
@@ -1566,6 +1640,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         );
         if (clicked._tag === "Failure") return;
         if (spaceActions.handle(clicked.value)) return;
+        if (hideActions.handle(clicked.value)) return;
         switch (clicked.value) {
           case "new-thread":
             startThreadInProjectFolder(group);
@@ -1585,13 +1660,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     },
   );
 
-  // custom: Spaces + automation filter (tkstang/spaces-poc)
-  const inboxHiding = useSidebarInboxThreads({
+  // custom: Spaces, hidden rules and the Filters toggles (tkstang/spaces-poc, tkstang/sidebar-attention)
+  const sidebarFilters = useSidebarInboxThreads({
     threads: listedThreads,
     isSearching: isSearchingThreads,
     routeThreadKey: routeRowThreadKey,
     spaceReveal,
+    projectNameOf: (thread) => {
+      const key = `${thread.environmentId}:${thread.projectId}` as const;
+      return projectDisplayNameByKey.get(key) ?? projectByKey.get(key)?.title ?? null;
+    },
   });
+  const inboxHiding = sidebarFilters.hiding;
   const {
     needsInputThreads,
     visibleNeedsInputThreads,
@@ -1636,7 +1716,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     activeKeys,
     pinnedPlaces,
     activePlaces,
-    hiddenInboxCount: hiddenAutomationCount,
+    everySpace,
   } = useSidebarThreads({
     projectScopeKey,
     scopedProjectKeys,
@@ -1652,11 +1732,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     departingThreadKey,
     // custom: a held Space supplies its own folders, with a revealed thread's (tkstang/spaces-poc)
     folderGroups: boringSidebarEnabled
-      ? (spaceReveal.folderGroups ??
-        (scopedProjectGroups.length === 0
-          ? // An archived project keeps a folder for its active threads, below the rest.
-            [...scopeGroups, ...projectGroups.filter((project) => project.archived)]
-          : scopedProjectGroups))
+      ? (
+          spaceReveal.folderGroups ??
+          (scopedProjectGroups.length === 0
+            ? // An archived project keeps a folder for its active threads, below the rest.
+              [...scopeGroups, ...projectGroups.filter((project) => project.archived)]
+            : scopedProjectGroups)
+        ).filter(sidebarFilters.keepsProjectFolder)
       : null,
     keepEmptyFolders: (group) =>
       group.projectKey !== spaceReveal.revealFolderKey &&
@@ -3592,51 +3674,56 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         );
         // The menu item the user reads decides the action, also when the pop-out closes meanwhile.
         const wasPoppedOut = isThreadPoppedOut(threadRef);
+        // custom: Hide thread, just above Archive (tkstang/sidebar-attention)
+        const hideActions = threadHideActions({ key: threadKey, title: thread.title });
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
-            buildSidebarThreadMenuItems(
-              {
-                canOperate: readEnvironmentScope(
-                  threadRef.environmentId,
-                  AuthOrchestrationOperateScope,
-                ),
-                canTriage: threadTriagePermitted(threadRef.environmentId),
-                ...(readEnvironmentThreadGroupsEnabled(thread.environmentId)
-                  ? { grouped: !!thread.group }
-                  : {}),
-                branch: thread.branch ?? null,
-                isPinned,
-                isSettled,
-                isSnoozed,
-                canSnoozeNow: canSnooze(thread, { now: new Date().toISOString() }),
-                isRegeneratingTitle,
-                isRunning: !threadRuntimeCanArchive(thread.runtime),
-                hasCompletedRun: canMarkLatestRunUnread(thread.latestRun, thread.source),
-                canShareWithGuest: appAtomRegistry.get(
-                  canShareWithGuestAtom(threadRef.environmentId),
-                ),
-                canMoveWorkspace: canMoveThreadWorkspace(thread),
-                canContinueElsewhere:
-                  threadCanStartHandoff(thread.handoff) &&
-                  readCanMoveThreads(threadRef.environmentId),
-                canTurnIntoProject: canTurnThreadIntoProject(threadRef),
-                canRename: !fromSearch,
-                // With Labs off, an open window still offers its way back.
-                canPopout: threadPopoutsSupported && (threadPopoutWindowsEnabled || wasPoppedOut),
-                isPoppedOut: wasPoppedOut,
-                ...(threadKey === routeThreadKey
-                  ? { shortcutLabel: (command) => shortcutLabelForCommand(keybindings, command) }
-                  : {}),
-                supports: {
-                  settlement: configLoaded,
-                  snooze: configLoaded,
-                  pinning: configLoaded,
-                  titleRegeneration: configLoaded,
+            insertBeforeArchive(
+              hideActions.item,
+              buildSidebarThreadMenuItems(
+                {
+                  canOperate: readEnvironmentScope(
+                    threadRef.environmentId,
+                    AuthOrchestrationOperateScope,
+                  ),
+                  canTriage: threadTriagePermitted(threadRef.environmentId),
+                  ...(readEnvironmentThreadGroupsEnabled(thread.environmentId)
+                    ? { grouped: !!thread.group }
+                    : {}),
+                  branch: thread.branch ?? null,
+                  isPinned,
+                  isSettled,
+                  isSnoozed,
+                  canSnoozeNow: canSnooze(thread, { now: new Date().toISOString() }),
+                  isRegeneratingTitle,
+                  isRunning: !threadRuntimeCanArchive(thread.runtime),
+                  hasCompletedRun: canMarkLatestRunUnread(thread.latestRun, thread.source),
+                  canShareWithGuest: appAtomRegistry.get(
+                    canShareWithGuestAtom(threadRef.environmentId),
+                  ),
+                  canMoveWorkspace: canMoveThreadWorkspace(thread),
+                  canContinueElsewhere:
+                    threadCanStartHandoff(thread.handoff) &&
+                    readCanMoveThreads(threadRef.environmentId),
+                  canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+                  canRename: !fromSearch,
+                  // With Labs off, an open window still offers its way back.
+                  canPopout: threadPopoutsSupported && (threadPopoutWindowsEnabled || wasPoppedOut),
+                  isPoppedOut: wasPoppedOut,
+                  ...(threadKey === routeThreadKey
+                    ? { shortcutLabel: (command) => shortcutLabelForCommand(keybindings, command) }
+                    : {}),
+                  supports: {
+                    settlement: configLoaded,
+                    snooze: configLoaded,
+                    pinning: configLoaded,
+                    titleRegeneration: configLoaded,
+                  },
+                  snoozePresets,
+                  confirmsDelete: confirmThreadDelete,
                 },
-                snoozePresets,
-                confirmsDelete: confirmThreadDelete,
-              },
-              messages,
+                messages,
+              ),
             ),
             position,
             source,
@@ -3644,6 +3731,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ),
         );
         if (clicked._tag === "Failure" || clicked.value === null) return;
+        if (hideActions.handle(clicked.value)) return;
         if (
           threadActionRequiresOperate(clicked.value) &&
           !checkThreadOperations([thread], isThreadTriageAction(clicked.value), messages)
@@ -4021,7 +4109,32 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               projectScopeKeys={projectScopeKeys}
               onSetProjectScopeKeys={setProjectScopeKeys}
               gestureContainerRef={sidebarContentRef}
-              hiddenAutomationCount={hiddenAutomationCount}
+              needsInputThreads={everySpace.needsInputThreads}
+              filteredKeys={sidebarFilters.filteredKeys}
+              automationKeys={sidebarFilters.automationKeys}
+              hiddenThreadCount={sidebarFilters.hiddenThreadCount}
+              automationCount={sidebarFilters.automationCount}
+              hiddenProjectCount={
+                scopeGroups.filter((group) =>
+                  sidebarFilters.projectHidden({
+                    keys: group.memberProjectRefs.map(
+                      (ref) => `${ref.environmentId}:${ref.projectId}`,
+                    ),
+                    name: group.displayName,
+                  }),
+                ).length
+              }
+            />
+            {/* custom: global attention counts (tkstang/sidebar-attention) */}
+            <SidebarStatusStrip
+              workingCount={
+                // The open thread lists whatever the filters say, so it counts here too.
+                everySpace.workingThreads.filter((thread) => {
+                  const key = threadShellKey(thread);
+                  return key === routeRowThreadKey || !sidebarFilters.filteredKeys.has(key);
+                }).length
+              }
+              needsInputCount={everySpace.needsInputThreads.length}
             />
           </SidebarGroup>
         }
@@ -4328,6 +4441,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           }
                           layout={rowLayout}
                           section={section}
+                          filteredHidden={sidebarFilters.dimmedKeys.has(threadKey)}
                           navigationParent={
                             outline?.id ??
                             folderRow ??
@@ -4601,6 +4715,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               label={gt({ context: "sidebar section" })`Pinned`}
                               visible={from !== null}
                               isDropTarget={dragTargetSection === "pinned"}
+                              closesNeedsInput={needsInputThreads.length > 0}
                             />,
                           );
                           break;

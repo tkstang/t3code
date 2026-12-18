@@ -1,12 +1,14 @@
+import { randomUUID } from "~/lib/utils";
 import { useUiStateStore } from "~/uiStateStore";
 import { create } from "zustand";
 
 import {
+  AUTOMATIONS_SPACE_ID,
   DEFAULT_SIDEBAR_SPACES_STATE,
   makeSpaceId,
   resolveHeldSelection,
   sanitizeSidebarSpacesState,
-  type AutomationFilterMode,
+  type HiddenRule,
   type SidebarSpace,
   type SidebarSpaceSelection,
   type SidebarSpacesState,
@@ -37,9 +39,15 @@ function write(state: SidebarSpacesState) {
       JSON.stringify({
         spaces: state.spaces,
         selection: state.selection,
-        automationFilter: state.automationFilter,
-        hideAgentLaunched: state.hideAgentLaunched,
         swipeEnabled: state.swipeEnabled,
+        environmentNicknames: state.environmentNicknames,
+        hiddenRules: state.hiddenRules,
+        hiddenProjectKeys: state.hiddenProjectKeys,
+        hiddenThreadKeys: state.hiddenThreadKeys,
+        showHiddenThreads: state.showHiddenThreads,
+        showHiddenProjects: state.showHiddenProjects,
+        showAutomations: state.showAutomations,
+        automationsSpaceEnabled: state.automationsSpaceEnabled,
       } satisfies SidebarSpacesState),
     );
   } catch {}
@@ -59,9 +67,24 @@ interface SidebarSpacesStore extends SidebarSpacesState {
   /** Record the picked Space and the scope keys written for it; null for All or a manual filter. */
   setSelection: (selection: SidebarSpaceSelection | null) => void;
   moveSpace: (id: string, direction: -1 | 1) => void;
-  setAutomationFilter: (mode: AutomationFilterMode) => void;
-  setHideAgentLaunched: (value: boolean) => void;
   setSwipeEnabled: (value: boolean) => void;
+  setFilter: (
+    filter: "showHiddenThreads" | "showHiddenProjects" | "showAutomations",
+    value: boolean,
+  ) => void;
+  setAutomationsSpaceEnabled: (value: boolean) => void;
+  /** Adds an enabled rule and returns its id. */
+  addHiddenRule: (rule?: Partial<Omit<HiddenRule, "id">>) => string;
+  updateHiddenRule: (id: string, patch: Partial<Omit<HiddenRule, "id">>) => void;
+  removeHiddenRule: (id: string) => void;
+  /** Hide or unhide a project's member checkouts (`${environmentId}:${projectId}`). */
+  setProjectsHidden: (projectKeys: ReadonlyArray<string>, hidden: boolean) => void;
+  setThreadHidden: (threadKey: string, hidden: boolean) => void;
+  /** Not persisted: the rule Settings scrolls to and edits first, such as one made from the sidebar. */
+  focusedRuleId: string | null;
+  setFocusedRuleId: (id: string | null) => void;
+  /** A blank nickname removes the entry, so the sidebar shows the real name again. */
+  setEnvironmentNickname: (environmentId: string, nickname: string) => void;
 }
 
 export const useSidebarSpacesStore = create<SidebarSpacesStore>((set, get) => ({
@@ -134,9 +157,65 @@ export const useSidebarSpacesStore = create<SidebarSpacesStore>((set, get) => ({
       [spaces[index], spaces[target]] = [spaces[target]!, spaces[index]!];
       return { spaces };
     }),
-  setAutomationFilter: (automationFilter) => set({ automationFilter }),
-  setHideAgentLaunched: (hideAgentLaunched) => set({ hideAgentLaunched }),
   setSwipeEnabled: (swipeEnabled) => set({ swipeEnabled }),
+  setFilter: (filter, value) => set({ [filter]: value }),
+  setAutomationsSpaceEnabled: (automationsSpaceEnabled) =>
+    set((state) => ({
+      automationsSpaceEnabled,
+      // Switching the Space off also leaves it, so switching it back on does not reselect it.
+      selection:
+        !automationsSpaceEnabled && state.selection?.spaceId === AUTOMATIONS_SPACE_ID
+          ? null
+          : state.selection,
+    })),
+  addHiddenRule: (rule) => {
+    const id = randomUUID();
+    set((state) => ({
+      hiddenRules: [
+        ...state.hiddenRules,
+        {
+          target: "thread",
+          pattern: "",
+          caseSensitive: false,
+          enabled: true,
+          action: "hide",
+          ...rule,
+          id,
+        },
+      ],
+    }));
+    return id;
+  },
+  updateHiddenRule: (id, patch) =>
+    set((state) => ({
+      hiddenRules: state.hiddenRules.map((rule) => (rule.id === id ? { ...rule, ...patch } : rule)),
+    })),
+  removeHiddenRule: (id) =>
+    set((state) => ({ hiddenRules: state.hiddenRules.filter((rule) => rule.id !== id) })),
+  setProjectsHidden: (projectKeys, hidden) =>
+    set((state) => ({
+      hiddenProjectKeys: hidden
+        ? [...new Set([...state.hiddenProjectKeys, ...projectKeys])]
+        : state.hiddenProjectKeys.filter((key) => !projectKeys.includes(key)),
+    })),
+  setThreadHidden: (threadKey, hidden) =>
+    set((state) => ({
+      hiddenThreadKeys: hidden
+        ? [...new Set([...state.hiddenThreadKeys, threadKey])]
+        : state.hiddenThreadKeys.filter((key) => key !== threadKey),
+    })),
+  focusedRuleId: null,
+  setFocusedRuleId: (focusedRuleId) => set({ focusedRuleId }),
+  setEnvironmentNickname: (environmentId, nickname) =>
+    set((state) => {
+      const rest = Object.fromEntries(
+        Object.entries(state.environmentNicknames).filter(([id]) => id !== environmentId),
+      );
+      const trimmed = nickname.trim();
+      return {
+        environmentNicknames: trimmed === "" ? rest : { ...rest, [environmentId]: trimmed },
+      };
+    }),
 }));
 
 useSidebarSpacesStore.subscribe((state) => write(state));

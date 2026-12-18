@@ -344,8 +344,10 @@ export function partitionThreadList<T extends PartitionableThread>(
     awayAtWork.size === 0 ? threads : threads.filter((thread) => !awayAtWork.has(thread));
   const pinnedThreads = withoutAway(pinnedPlaces);
   const activeThreads = withoutAway(activePlaces);
-  // A shelf that takes every working thread lists them by latest send alone, groups or not.
-  const workingThreads = adjacentGroupMembers(sortWorkingThreadsBySend(working), !workingTakesAll);
+  // A shelf that takes every working thread lists them flat by latest send alone, like Needs Input.
+  const workingThreads = workingTakesAll
+    ? sortWorkingThreadsBySend(working)
+    : adjacentGroupMembers(sortWorkingThreadsBySend(working), true);
   // Flat, newest send first: a waiting thread is answered on its own, so its group adds nothing.
   const needsInputThreads = sortWorkingThreadsBySend(needsInput);
   const snoozedByWake = sortSnoozedThreads(snoozed);
