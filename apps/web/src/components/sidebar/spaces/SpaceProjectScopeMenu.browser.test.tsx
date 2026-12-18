@@ -7,10 +7,16 @@ import { SidebarMenu, SidebarProvider } from "../../ui/sidebar";
 import { SpaceProjectScopeMenu } from "./SpaceProjectScopeMenu";
 import { useSidebarSpacesStore } from "./sidebarSpacesStore";
 import { DEFAULT_SIDEBAR_SPACES_STATE, resolveHeldSelection } from "./sidebarSpaces.logic";
+import { EnvironmentId } from "@t3tools/contracts";
 
 const KEYS = ["space-empty:personal"];
 
-function setup() {
+function setup(
+  environmentFilter: {
+    readonly environments: { environmentId: EnvironmentId; label: string }[];
+    readonly excluded: ReadonlySet<EnvironmentId>;
+  } = { environments: [], excluded: new Set() },
+) {
   const initial = useSidebarSpacesStore.getState();
   const ui = useUiStateStore.getState();
   const initialKeys = ui.sidebarProjectScopeKeys;
@@ -23,9 +29,11 @@ function setup() {
   });
   const onSetProjectScopeKeys = vi.fn();
   const onOpenAddProject = vi.fn();
+  const onChangeEnvironmentFilter = vi.fn();
   return {
     onSetProjectScopeKeys,
     onOpenAddProject,
+    onChangeEnvironmentFilter,
     element: (
       <SidebarProvider>
         <SidebarMenu>
@@ -41,9 +49,9 @@ function setup() {
             showProjectEnvironments={false}
             primaryEnvironmentId={null}
             environmentMachineById={new Map()}
-            environments={[]}
-            excludedEnvironmentIds={new Set()}
-            onChangeEnvironmentFilter={() => {}}
+            environments={environmentFilter.environments}
+            excludedEnvironmentIds={environmentFilter.excluded}
+            onChangeEnvironmentFilter={onChangeEnvironmentFilter}
             keybindings={[]}
             onSetProjectScopeKeys={onSetProjectScopeKeys}
             onToggleProjectScopeKey={() => {}}
@@ -152,4 +160,22 @@ it("keeps upstream's Add project row in a Space", async () => {
   await screen.getByRole("combobox", { name: "Space: Personal" }).click();
   await page.getByRole("option", { name: "Add project" }).click();
   expect(state.onOpenAddProject).toHaveBeenCalledTimes(1);
+});
+
+it("shows upstream's environment filter inside a held Space", async () => {
+  const studio = EnvironmentId.make("env-studio");
+  const mini = EnvironmentId.make("env-mini");
+  using state = setup({
+    environments: [
+      { environmentId: studio, label: "Studio" },
+      { environmentId: mini, label: "Mini" },
+    ],
+    excluded: new Set([mini]),
+  });
+  await using screen = await render(state.element);
+
+  await screen.getByRole("combobox", { name: "Space: Personal · Studio" }).click();
+  await page.getByRole("checkbox", { name: "Mini" }).click();
+  expect(state.onChangeEnvironmentFilter).toHaveBeenLastCalledWith(new Set());
+  expect(held()).toBe("personal");
 });
