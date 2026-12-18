@@ -70,6 +70,23 @@ export function revealSpaceWindow(spaceId: string): boolean {
   return entry !== undefined;
 }
 
+// The Space each window router belongs to.
+const spaceWindowRouters = new WeakMap<object, string>();
+
+export function registerSpaceWindowRouter(router: object, spaceId: string): void {
+  spaceWindowRouters.set(router, spaceId);
+}
+
+/**
+ * What the Space window `router` belongs to shows, which stands in for its route; undefined for
+ * any other router. Its `state` is still the main window's.
+ */
+export function readSpaceWindowRouteTarget(router: object): ThreadRouteTarget | null | undefined {
+  const spaceId = spaceWindowRouters.get(router);
+  if (spaceId === undefined) return undefined;
+  return useSpaceWindowStore.getState().openTargets[spaceId] ?? null;
+}
+
 /** Shows the thread or draft in the Space's window; null shows the empty state. */
 export function setSpaceWindowTarget(spaceId: string, target: ThreadRouteTarget | null): void {
   if (findSpaceWindow(spaceId) === undefined) return;

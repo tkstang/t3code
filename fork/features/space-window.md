@@ -45,9 +45,10 @@ Upgrade checks in the desktop app (a browser build never shows the menu item):
   window only the Space window.
 - Asking again for the same Space raises its window. Deleting the Space closes it. Closing it
   leaves the main window as it was.
-- New thread starts a draft on the right, in the open thread's project when the Space lists it and
-  otherwise in the Space's first project; the main window stays put. A draft row opens there too,
-  and a sent draft stays open as its thread.
+- New thread, and its keys, start a draft on the right, in the open thread's project when the
+  Space lists it and otherwise in the Space's first project; the main window stays put. A
+  project row's or group's new thread and a draft row open there too, and a sent draft stays
+  open as its thread.
 - Settings links and the project menu's settings go to the main window and bring it to the front.
   Settling the open thread moves to the next card or shows "Pick a thread"; it never starts a
   thread in the main window.
@@ -58,16 +59,16 @@ Upgrade checks in the desktop app (a browser build never shows the menu item):
 
 ## Behavior
 
-| Behavior                                                                                                                                                                                                                                                                 | Why                                                                                                                                                             | Decision               |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
-| Built on the thread pop-out mechanism: `desktopBridge.allowThreadPopout(name)` then `window.open("about:blank", name, "popup")`, drawn by the main page. The desktop sizes and styles it as a pop-out. Names are `t3-space-window:<n>`, fresh each time.                 | Web-only change; the desktop already handles named pop-outs.                                                                                                    | Thomas, 2026-12-15     |
-| One window per Space. Asking again raises it; a request while one is opening is dropped. Windows are not remembered or restored, and the main window stays open.                                                                                                         | Keep the prototype small.                                                                                                                                       | Thomas, 2026-12-15     |
-| The window shows one fixed Space: the sidebar's Space selection and project filter come from the window, recomputed each render (`resolveFixedSpaceScope`), never narrowed, and never written back. No Space switching.                                                  | A window is that Space.                                                                                                                                         | Thomas, 2026-12-15     |
-| The open thread is the window's own (`openTargets` in `spaceWindowStore`), shown in a non-embedded `ChatView`. A thread popped out on its own shows upstream's "This thread is in its own window" instead; a deleted, archived or hidden thread shows "Pick a thread".   | Independent of the main window's route.                                                                                                                         | Thomas, 2026-12-15     |
-| New thread and draft routes open in the window: a draft is drawn as the main window's draft route draws it, and once sent it keeps its `ChatView` key as its thread. New thread never opens the project picker; it picks the open thread's project or the Space's first. | New thread opened its draft in the main window, which Thomas found surprising.                                                                                  | Thomas, 2026-12-18     |
-| Anything that is not a thread or draft route goes to the main window, which comes forward.                                                                                                                                                                               | The window only has a sidebar and a chat.                                                                                                                       | Thomas, 2026-12-15     |
-| The sidebar has its own resize handle and a width stored apart from the main window's.                                                                                                                                                                                   | Upstream's rail resizes only a collapsible sidebar, and this one is fixed; Thomas found it could not be resized.                                                | Thomas, 2026-12-18     |
-| No dragging in the Space window's sidebar: reordering, moving threads to a folder and dropping files are off.                                                                                                                                                            | Context drags read `document.elementFromPoint` of the main document and file drops wait on the main window's history; neither is verified in a second document. | agent call, 2026-12-15 |
+| Behavior                                                                                                                                                                                                                                                               | Why                                                                                                                                                             | Decision               |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
+| Built on the thread pop-out mechanism: `desktopBridge.allowThreadPopout(name)` then `window.open("about:blank", name, "popup")`, drawn by the main page. The desktop sizes and styles it as a pop-out. Names are `t3-space-window:<n>`, fresh each time.               | Web-only change; the desktop already handles named pop-outs.                                                                                                    | Thomas, 2026-12-15     |
+| One window per Space. Asking again raises it; a request while one is opening is dropped. Windows are not remembered or restored, and the main window stays open.                                                                                                       | Keep the prototype small.                                                                                                                                       | Thomas, 2026-12-15     |
+| The window shows one fixed Space: the sidebar's Space selection and project filter come from the window, recomputed each render (`resolveFixedSpaceScope`), never narrowed, and never written back. No Space switching.                                                | A window is that Space.                                                                                                                                         | Thomas, 2026-12-15     |
+| The open thread is the window's own (`openTargets` in `spaceWindowStore`), shown in a non-embedded `ChatView`. A thread popped out on its own shows upstream's "This thread is in its own window" instead; a deleted, archived or hidden thread shows "Pick a thread". | Independent of the main window's route.                                                                                                                         | Thomas, 2026-12-15     |
+| New thread, its keys and draft routes open in the window; a sent draft keeps its `ChatView` key as its thread. New thread never opens the project picker: it takes the open thread's project or the Space's first.                                                     | New thread opened its draft in the main window, which Thomas found surprising.                                                                                  | Thomas, 2026-12-18     |
+| Anything that is not a thread or draft route goes to the main window, which comes forward.                                                                                                                                                                             | The window only has a sidebar and a chat.                                                                                                                       | Thomas, 2026-12-15     |
+| The sidebar has its own resize handle and a width stored apart from the main window's.                                                                                                                                                                                 | Upstream's rail resizes only a collapsible sidebar, and this one is fixed; Thomas found it could not be resized.                                                | Thomas, 2026-12-18     |
+| No dragging in the Space window's sidebar: reordering, moving threads to a folder and dropping files are off.                                                                                                                                                          | Context drags read `document.elementFromPoint` of the main document and file drops wait on the main window's history; neither is verified in a second document. | agent call, 2026-12-15 |
 
 ## How it works
 
@@ -78,14 +79,15 @@ Upgrade checks in the desktop app (a browser build never shows the menu item):
   (`OwnerWindowContext`, `PortalContainerContext`, `ConfirmDialogHost`, `SharedTooltipProvider`,
   one `ComposerHandleContext`), `startPopoutWindow` for its keys and focus, and a router whose
   `navigate` sends thread and draft routes to the window and everything else to the main window.
+  The router's `state` is still the main window's, so `createNewThreadHandler` asks
+  `readSpaceWindowRouteTarget` for the window's open item. The host registers `chat.new` and
+  `chat.newLocal` after `startPopoutWindow`, whose scope would send them to the main window.
   Layout: a `Sidebar collapsible="none"` in a `SidebarProvider` with no storage key and its own
   resize handle, then the chat.
 - `components/sidebar/sidebarHost.ts` is the seam. With no host (the default), the sidebar is
   upstream's. With one, `Sidebar.tsx` takes its open thread or draft from the host (no utility
-  page), opens rows through `host.open`, reads the open thread for settle and snooze
-  through `readRouteThreadKey(router, host)`, starts New thread through
-  `resolveSpaceWindowNewThreadProjectRef` and opens the draft the handler returns (the handler
-  reads the main window's route, so it can reuse a draft without navigating),
+  page), opens rows through `host.open`, starts New thread through `host.newThread`, reads the
+  open thread for settle and snooze through `readRouteThreadKey(router, host)`,
   binds its jump keys to its own window, hides the Space bar and scope dropdown, and shows
   `SpaceWindowTitle` instead of the brand header. `useSidebarSpaceScope()` gives the Space hooks
   the fixed Space.
@@ -107,8 +109,10 @@ Upgrade checks in the desktop app (a browser build never shows the menu item):
   window's copy.
 - `SidebarProvider` reads the mobile breakpoint from the main window's width.
 - Jump hints (holding Mod) may show in both windows.
-- New thread's handler reads the main window's route: if the main window shows the project's
-  empty draft, the Space window opens that same draft, and both windows edit it.
+- One empty draft per project, as upstream keeps it: New thread for a project whose empty draft the
+  other window shows resets that draft's options and opens it in both windows.
+- A sent draft's hand-over waits on the main document's animations only, so it can land partway
+  through the Space window's.
 
 ## Key files
 

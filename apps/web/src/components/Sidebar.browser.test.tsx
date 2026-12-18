@@ -1660,10 +1660,7 @@ it("lists a Space window's fixed Space and opens a row there, leaving the route 
   vi.mocked(useProjects).mockReturnValue([web, work]);
   vi.mocked(useQuietThreadShells).mockReturnValue([routeThread, spaceThread]);
   vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: routeThreadRef });
-  const draftId = DraftId.make("space-draft");
-  const startThread = vi
-    .fn()
-    .mockResolvedValue({ draftId, threadId: ThreadId.make("space-draft-thread") });
+  const startThread = vi.fn();
   vi.mocked(useHandleNewThread).mockReturnValue({
     activeDraftThread: null,
     activeThread: null,
@@ -1678,10 +1675,12 @@ it("lists a Space window's fixed Space and opens a row there, leaving the route 
     selection: null,
   });
   const open = vi.fn();
+  const newThread = vi.fn();
   const host: SidebarHost = {
     openTarget: null,
     readOpenThreadRef: () => null,
     open,
+    newThread,
     fixedSpace: {
       name: "PMC",
       selection: { spaceId: "pmc", appliedKeys: ["local:/projects/work"] },
@@ -1713,8 +1712,8 @@ it("lists a Space window's fixed Space and opens a row there, leaving the route 
   });
   expect(navigate).not.toHaveBeenCalled();
 
-  // Thomas, 2026-12-18: New thread starts a draft here, in the Space's project.
+  // Thomas, 2026-12-18: the window starts the thread, not the main window's handler.
   await userEvent.click(screen.getByRole("button", { name: "New thread", exact: true }));
-  expect(startThread).toHaveBeenCalledExactlyOnceWith(scopeProjectRef(work.environmentId, work.id));
-  await vi.waitFor(() => expect(open).toHaveBeenLastCalledWith({ kind: "draft", draftId }));
+  expect(newThread).toHaveBeenCalledOnce();
+  expect(startThread).not.toHaveBeenCalled();
 });

@@ -164,7 +164,6 @@ import {
   useDelegatedUnderParent,
   useProjects,
   useServerConfigs,
-  useQuietThreadShell,
   useQuietThreadShells,
   readEnvironmentThreadGroupsEnabled,
 } from "../state/entities";
@@ -303,12 +302,7 @@ import {
 } from "./sidebar/spaces/sidebarSpaces.logic";
 import { useSidebarSpacesStore } from "./sidebar/spaces/sidebarSpacesStore";
 // custom: a second sidebar for one Space in its own window (tkstang/space-window)
-import {
-  resolveSpaceWindowNewThreadProjectRef,
-  type SidebarHost,
-  useSidebarHost,
-  useSidebarSpaceScope,
-} from "./sidebar/sidebarHost";
+import { type SidebarHost, useSidebarHost, useSidebarSpaceScope } from "./sidebar/sidebarHost";
 import { useOwnerWindow } from "../lib/ownerWindow";
 import { SpaceWindowTitle } from "./sidebar/SpaceWindowTitle";
 import {
@@ -4085,9 +4079,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     : null;
 
   const viewed = newThreadContext.activeThread ?? newThreadContext.activeDraftThread;
-  // custom: a Space window's open thread or draft, not the main window's route (tkstang/space-window)
-  const hostedViewedShell = useQuietThreadShell(sidebarHost ? routeThreadRef : null);
-  const hostedViewed = routeDraftThread ?? hostedViewedShell;
   const hasEnvironmentFilter = excludedEnvironmentIds.size > 0;
   const canReuseCurrentProject = shouldCreateNewThreadInCurrentProject(
     hasEnvironmentFilter,
@@ -4095,15 +4086,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     projectGroups.length,
   );
   const handleNewThreadClick = (event?: ReactMouseEvent) => {
-    // custom: a new thread starts in the Space window, in one of its projects (tkstang/space-window)
+    // custom: a Space window starts the thread itself, as its New thread keys do (tkstang/space-window)
     if (sidebarHost) {
-      const projectRef = resolveSpaceWindowNewThreadProjectRef(scopedProjectGroups, hostedViewed);
-      // The handler reads the main window's route, so it can reuse a draft without navigating here.
-      if (projectRef) {
-        void handleNewThread(projectRef).then((opened) => {
-          if (opened) sidebarHost.open({ kind: "draft", draftId: opened.draftId });
-        });
-      }
+      sidebarHost.newThread();
       return;
     }
     const scopedProjectRef = resolveScopedNewThreadProjectRef({

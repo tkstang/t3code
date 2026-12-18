@@ -2,6 +2,7 @@
 // Custom (tkstang/space-window): draws each Space window. See fork/features/space-window.md.
 import { useAtomValue } from "@effect/atom-react";
 import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
+import type { ScopedProjectRef } from "@t3tools/contracts";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { type NavigateOptions, RouterContextProvider, useRouter } from "@tanstack/react-router";
 import { Schema } from "effect";
@@ -14,16 +15,21 @@ import {
   removeLocalStorageItem,
   setLocalStorageItem,
 } from "../hooks/useLocalStorage";
+import { createNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useResizeDrag } from "../hooks/useResizeDrag";
 import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
+import { useStableCallback } from "../hooks/useStableCallback";
 import { OwnerWindowContext } from "../lib/ownerWindow";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { usePanelAnimationSettings } from "../panelAnimations";
 import type { AppRouter } from "../router";
+import { registerCommands } from "../shortcuts/dispatcher";
+import type { SidebarProjectSnapshot } from "../sidebarProjectGrouping";
 import { resolveTargetThreadRef, useSpaceWindowDraft } from "../popoutSurface";
 import {
   closeAllSpaceWindows,
   closeSpaceWindow,
+  registerSpaceWindowRouter,
   setSpaceWindowTarget,
   type SpaceWindow,
   useSpaceWindowStore,
@@ -41,6 +47,7 @@ import {
 import type { ChatComposerHandle } from "./chat/ChatComposer";
 import { ConfirmDialogHost } from "./ConfirmDialogHost";
 import ThreadSidebar from "./Sidebar";
+import { resolveScopedNewThreadProjectRef } from "./Sidebar.logic";
 import type { SidebarRouteReveal } from "./sidebar/routeReveal";
 import { type SidebarHost, SidebarHostContext } from "./sidebar/sidebarHost";
 import { resolveFixedSpaceScope } from "./sidebar/spaces/sidebarSpaces.logic";
@@ -68,7 +75,35 @@ function createSpaceWindowRouter(router: AppRouter, spaceId: string): AppRouter 
     void window.desktopBridge?.revealWindow();
     return router.navigate(options);
   };
-  return Object.create(router, { navigate: { value: navigate } });
+  const spaceRouter: AppRouter = Object.create(router, { navigate: { value: navigate } });
+  registerSpaceWindowRouter(spaceRouter, spaceId);
+  return spaceRouter;
+}
+
+/**
+ * The project New thread starts in: the open thread's, when the Space lists it, or else the
+ * Space's first. Never the picker, which is the main window's.
+ */
+function resolveNewThreadProjectRef(
+  groups: ReadonlyArray<SidebarProjectSnapshot>,
+  viewed: { readonly environmentId: string; readonly projectId: string } | null,
+): ScopedProjectRef | null {
+  const viewedGroup =
+    viewed === null
+      ? undefined
+      : groups.find((group) =>
+          group.memberProjectRefs.some(
+            (ref) =>
+              ref.environmentId === viewed.environmentId && ref.projectId === viewed.projectId,
+          ),
+        );
+  const group = viewedGroup ?? groups[0];
+  if (group === undefined) return null;
+  return resolveScopedNewThreadProjectRef({
+    shiftKey: false,
+    scopedProjectGroups: [group],
+    viewed,
+  });
 }
 
 // Shared by every Space window; the main window's width is its own.
@@ -171,8 +206,6 @@ function SpaceWindowView({ entry }: { readonly entry: SpaceWindow }) {
   useEffect(() => {
     if (spaceDeleted) closeSpaceWindow(spaceId);
   }, [spaceDeleted, spaceId]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the window's key scopes and area focus, and stops them when it closes
-  useEffect(() => startPopoutWindow(entry.window), [entry.window]);
 
   const openTarget = useSpaceWindowStore((state) => state.openTargets[spaceId] ?? null);
   const draftId = openTarget?.kind === "draft" ? openTarget.draftId : null;
@@ -209,6 +242,34 @@ function SpaceWindowView({ entry }: { readonly entry: SpaceWindow }) {
   const shownThreadRef = threadGone ? null : openThreadRef;
   const poppedOut = useThreadPopout(shownThreadRef) !== undefined;
 
+  const [handleNewThread] = useState(() => createNewThreadHandler(spaceRouter));
+  const startNewThread = useStableCallback(() => {
+    if (fixed === null) return;
+    const groups = pickableProjectGroups(projectGroups).filter((group) =>
+      fixed.scopeKeys.includes(group.projectKey),
+    );
+    const projectRef = resolveNewThreadProjectRef(groups, draft.session ?? shell);
+    if (projectRef !== null) void handleNewThread(projectRef);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the window's key scopes and area focus, and stops them when it closes
+  useEffect(() => {
+    const stopWindow = startPopoutWindow(entry.window);
+    // Registered after the pop-out's scope, which sends these keys to the main window: newest wins.
+    const newThread = (event: KeyboardEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      startNewThread();
+    };
+    const stopNewThread = registerCommands(
+      { "chat.new": newThread, "chat.newLocal": newThread },
+      { view: entry.window },
+    );
+    return () => {
+      stopNewThread();
+      stopWindow();
+    };
+  }, [entry.window, startNewThread]);
+
   if (fixed === null) return null;
   const host: SidebarHost = {
     openTarget: shownDraft !== null || shownThreadRef !== null ? openTarget : null,
@@ -222,7 +283,21 @@ function SpaceWindowView({ entry }: { readonly entry: SpaceWindow }) {
         drafts.getPromotedDraftRedirect(target.draftId),
       );
     },
-    open: (target) => setSpaceWindowTarget(spaceId, target),
+    open: (target) => {
+      // A sent draft's own row leaves it be, so its chat keeps the key it was drawn with.
+      const current = useSpaceWindowStore.getState().openTargets[spaceId];
+      const shown = host.readOpenThreadRef();
+      if (
+        target?.kind === "server" &&
+        current?.kind === "draft" &&
+        shown !== null &&
+        threadKey(shown) === threadKey(target.threadRef)
+      ) {
+        return;
+      }
+      setSpaceWindowTarget(spaceId, target);
+    },
+    newThread: startNewThread,
     fixedSpace: { name: fixed.space.name, selection: fixed.selection, scopeKeys: fixed.scopeKeys },
   };
 
