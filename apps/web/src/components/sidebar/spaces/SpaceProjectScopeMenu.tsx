@@ -158,6 +158,7 @@ function SpaceSplitScopeMenu({
     groups: groupChoices,
     query: hasPopupContent ? query.normalize("NFC") : "",
     matches: (label, text) => baseFilter.contains(label.normalize("NFC"), text),
+    hideUnavailable: excludedEnvironmentIds.size > 0,
   });
   const allLabel = `All of ${space.name}`;
   const labelOf = (value: string) =>

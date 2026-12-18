@@ -195,6 +195,17 @@ describe("buildSpaceScopeMenu", () => {
     ]);
   });
 
+  it("leaves out members it cannot label while environments are filtered", () => {
+    const model = buildSpaceScopeMenu({
+      space: { ...space, groupIds: ["research", "laptop-only"] },
+      projects,
+      groups,
+      query: "",
+      hideUnavailable: true,
+    });
+    expect(model.inItems.map(model.labelOf)).toEqual(["tkstang/stoa", "Research"]);
+  });
+
   it("filters both sections by search and hides All of the Space", () => {
     const model = buildSpaceScopeMenu({ space, projects, groups, query: "tkstang" });
     expect(model.showAll).toBe(false);

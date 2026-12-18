@@ -230,7 +230,8 @@ export interface SpaceScopeMenuModel {
 /**
  * The split dropdown's rows. "In" lists the Space's projects (in the picker's order, then any not
  * loaded) and groups; "Add" lists the other pickable projects and the groups of loaded threads.
- * A member with no loaded label reads `Unavailable · <key>`, as in Settings. Search filters both.
+ * An unlabeled member reads `Unavailable · <key>`; `hideUnavailable` omits it (a filtered-out
+ * environment's member is unlabeled too and must not offer its ×). Search filters both.
  */
 export function buildSpaceScopeMenu(input: {
   readonly space: SidebarSpace;
@@ -240,6 +241,7 @@ export function buildSpaceScopeMenu(input: {
   readonly groups: ReadonlyArray<SpaceScopeChoice>;
   readonly query: string;
   readonly matches?: (label: string, query: string) => boolean;
+  readonly hideUnavailable?: boolean;
 }): SpaceScopeMenuModel {
   const query = input.query.trim();
   const matches =
@@ -263,11 +265,15 @@ export function buildSpaceScopeMenu(input: {
     ...input.projects
       .filter((choice) => memberProjects.has(choice.key))
       .map((choice) => item("in", "projectKeys", choice)),
-    ...input.space.projectKeys
+    ...(input.hideUnavailable ? [] : input.space.projectKeys)
       .filter((key) => !projectByKey.has(key))
       .map((key) => item("in", "projectKeys", unavailable(key))),
     ...[...memberGroups]
-      .map((id) => groupById.get(id) ?? unavailable(id))
+      .flatMap((id) => {
+        const choice = groupById.get(id);
+        if (choice) return [choice];
+        return input.hideUnavailable ? [] : [unavailable(id)];
+      })
       .toSorted(byLabel)
       .map((choice) => item("in", "groupIds", choice)),
   ];
