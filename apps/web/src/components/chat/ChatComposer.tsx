@@ -3280,6 +3280,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     isComposerDraftTargetOpen: (key) =>
       composerMountedRef.current && composerDraftTargetKeyRef.current === key,
     composerEditorRef,
+    composerFormRef,
     isRevertingCheckpoint: () => isRevertingCheckpointRef.current,
     pendingThreadImportsRef,
     setComposerCursor,
