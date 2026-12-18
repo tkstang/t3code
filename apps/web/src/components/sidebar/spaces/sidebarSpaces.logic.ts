@@ -508,14 +508,28 @@ export function countSpaceNeedsInput(input: {
   }
   const threads = input.threads.filter((thread) => !input.hiddenKeys.has(thread.key));
   for (const space of input.spaces) {
-    const keys = resolveSpaceScopeKeys(space, input.spaces, input.pickableKeys);
-    const projectKeys = keys.flatMap(input.memberProjectKeys);
-    // The sidebar reads a scope with no loaded project, like an empty Space, as no projects.
-    const projects = projectKeys.length === 0 ? null : new Set(projectKeys);
-    const { includes } = spaceMembership(space, input.spaces, projects);
+    const includes = resolveSpaceRowMembership({ ...input, space });
     counts.set(space.id, threads.filter(includes).length);
   }
   return counts;
+}
+
+/**
+ * Whether a Space's own view lists a row, from the project groups that have loaded: the Space's
+ * scope keys resolved to their member projects, then `spaceMembership`.
+ */
+export function resolveSpaceRowMembership(input: {
+  readonly space: SidebarSpace;
+  readonly spaces: readonly SidebarSpace[];
+  readonly pickableKeys: readonly string[];
+  /** `${environmentId}:${projectId}` of each member of a project group key, as the filter resolves it. */
+  readonly memberProjectKeys: (groupKey: string) => readonly string[];
+}): (row: SpaceRow) => boolean {
+  const keys = resolveSpaceScopeKeys(input.space, input.spaces, input.pickableKeys);
+  const projectKeys = keys.flatMap(input.memberProjectKeys);
+  // The sidebar reads a scope with no loaded project, like an empty Space, as no projects.
+  const projects = projectKeys.length === 0 ? null : new Set(projectKeys);
+  return spaceMembership(input.space, input.spaces, projects).includes;
 }
 
 /** A rule's compiled pattern. An invalid pattern is inert and reports why; an empty one is inert. */
