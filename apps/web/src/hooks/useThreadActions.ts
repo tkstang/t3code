@@ -72,7 +72,11 @@ import { formatWorktreePathForDisplay, getOrphanedWorktreePathForThread } from "
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { useClientSettings } from "./useSettings";
 // Fork: split panes. A split that keeps another pane takes the route when its routed thread goes.
-import { readSpaceWindowRouteTarget, setSpaceWindowRouteTarget } from "../spaceWindowStore";
+import {
+  readSpaceWindowRouteTarget,
+  setSpaceWindowRouteTarget,
+  watchSpaceWindowRoute,
+} from "../spaceWindowStore";
 import { splitTakesRouteOnRemoval } from "../splitPanes/splitPanesStore";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { showThreadUndoNotice } from "./showThreadUndoNotice";
@@ -497,13 +501,20 @@ export function useThreadActions() {
     const shouldNavigateToDraft =
       currentRouteThreadRef?.threadId === threadRef.threadId &&
       currentRouteThreadRef.environmentId === threadRef.environmentId;
-    const splitTakesRoute = shouldNavigateToDraft && splitTakesRouteOnRemoval(threadRef);
+    // custom: the main window's splits do not hold a Space window's thread (tkstang/space-window)
+    const inSpaceWindow = readSpaceWindowRouteTarget(router) !== undefined;
+    const splitTakesRoute =
+      shouldNavigateToDraft && !inSpaceWindow && splitTakesRouteOnRemoval(threadRef);
     let navigatedDuringArchive = false;
     // The missing-thread redirect can replace this entry before the reply arrives; any other
     // history action while the archive is pending is the user's own choice, which must win.
-    const stopWatchingHistory = router.history.subscribe(({ action }) => {
-      if (action.type !== "REPLACE") navigatedDuringArchive = true;
-    });
+    const stopWatchingHistory =
+      watchSpaceWindowRoute(router, () => {
+        navigatedDuringArchive = true;
+      }) ??
+      router.history.subscribe(({ action }) => {
+        if (action.type !== "REPLACE") navigatedDuringArchive = true;
+      });
     const action = ThreadUndo.begin("archive", scopedThreadKey(threadRef));
     const archiveResult = await archiveThreadMutation({
       environmentId: threadRef.environmentId,
@@ -765,10 +776,11 @@ export function useThreadActions() {
     const shouldNavigateToFallback =
       currentRouteThreadRef?.threadId === threadRef.threadId &&
       currentRouteThreadRef.environmentId === threadRef.environmentId &&
-      !splitTakesRouteOnRemoval(
-        threadRef,
-        [...removedIds].map((id) => scopeThreadRef(threadRef.environmentId, id)),
-      );
+      (readSpaceWindowRouteTarget(router) !== undefined ||
+        !splitTakesRouteOnRemoval(
+          threadRef,
+          [...removedIds].map((id) => scopeThreadRef(threadRef.environmentId, id)),
+        ));
     const fallbackThreadId = getFallbackThreadIdAfterDelete({
       threads,
       deletedThreadId: threadRef.threadId,
@@ -780,9 +792,13 @@ export function useThreadActions() {
     let navigatedDuringDelete = false;
     // The missing-thread redirect and the index draft replace this entry; any other history
     // action while the delete is pending is the user's own choice, which must win.
-    const stopWatchingHistory = router.history.subscribe(({ action }) => {
-      if (action.type !== "REPLACE") navigatedDuringDelete = true;
-    });
+    const stopWatchingHistory =
+      watchSpaceWindowRoute(router, () => {
+        navigatedDuringDelete = true;
+      }) ??
+      router.history.subscribe(({ action }) => {
+        if (action.type !== "REPLACE") navigatedDuringDelete = true;
+      });
     const deleteResult = await deleteThreadMutation({
       environmentId: threadRef.environmentId,
       input: { threadId: threadRef.threadId },

@@ -118,6 +118,19 @@ export function useSpaceWindowRouteTarget(router: object): ThreadRouteTarget | n
   return target == null ? target : sentDraftTarget(target, sentTo);
 }
 
+/**
+ * Calls `onLeave` once the Space window `router` belongs to opens something else, which is the
+ * window's history; undefined for any other router.
+ */
+export function watchSpaceWindowRoute(router: object, onLeave: () => void) {
+  const spaceId = spaceWindowRouters.get(router);
+  if (spaceId === undefined) return undefined;
+  const opened = useSpaceWindowStore.getState().openTargets[spaceId];
+  return useSpaceWindowStore.subscribe((state) => {
+    if (state.openTargets[spaceId] !== opened) onLeave();
+  });
+}
+
 /** Shows `target` in the Space window `router` belongs to; false for any other router. */
 export function setSpaceWindowRouteTarget(router: object, target: ThreadRouteTarget | null) {
   const spaceId = spaceWindowRouters.get(router);

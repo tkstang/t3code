@@ -45,10 +45,10 @@ Upgrade checks in the desktop app (a browser build never shows the menu item):
   window only the Space window.
 - Asking again for the same Space raises its window. Deleting the Space closes it. Closing it
   leaves the main window as it was.
-- New thread, and its keys (`chat.new`, `chat.newLocal`), start a draft on the right, in the open thread's project when the
-  Space lists it and otherwise in the Space's first project; the main window stays put. A
-  project row's or group's new thread and a draft row open there too, and a sent draft stays
-  open as its thread.
+- New thread, and its keys (`chat.new`, `chat.newLocal`), start a draft on the right, in the
+  open thread's project when the Space lists it and otherwise in the Space's first project; the
+  main window stays put. A project row's or group's new thread and a draft row open there too,
+  and a sent draft stays open as its thread.
 - Settings links and the project menu's settings go to the main window and bring it to the front.
   Settling the open thread moves to the next card or shows "Pick a thread"; it never starts a
   thread in the main window. Archiving it from the window starts a draft in its project, and
@@ -80,9 +80,10 @@ Upgrade checks in the desktop app (a browser build never shows the menu item):
   (`OwnerWindowContext`, `PortalContainerContext`, `ConfirmDialogHost`, `SharedTooltipProvider`,
   one `ComposerHandleContext`), `startPopoutWindow` for its keys and focus, and a router whose
   `navigate` sends thread and draft routes to the window and everything else to the main window.
-  The router's `state` is still the main window's, so `useHandleNewThread` and `useThreadActions`
-  ask `readSpaceWindowRouteTarget` for the window's open item, a sent draft counting as its
-  thread; a delete that would go home empties the window instead. The host registers `chat.new` and
+  The router's `state` and history are still the main window's, so `useHandleNewThread` and
+  `useThreadActions` read the window's open item from `spaceWindowStore` (a sent draft counting as
+  its thread) and watch it in place of history; the main window's splits are ignored, and a
+  delete that would go home empties the window instead. The host registers `chat.new` and
   `chat.newLocal` after `startPopoutWindow`, whose scope would send them to the main window.
   Layout: a `Sidebar collapsible="none"` in a `SidebarProvider` with no storage key and its own
   resize handle, then the chat.
