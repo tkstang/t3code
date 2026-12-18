@@ -156,6 +156,8 @@ function sidebarOutlines(
       groupIcons.set(thread.group.id, thread.group.icon);
   }
   for (const [section, threads] of sections) {
+    // Needs Input lists flat rows, each with its own project icon, under no group heading.
+    if (section === "needsInput") continue;
     for (const [groupId, members] of threadGroups(threads)) {
       const keys = members.map((t) => scopedThreadKey(scopeThreadRef(t.environmentId, t.id)));
       const id = `group:${section}:${groupId}`;
@@ -268,7 +270,7 @@ export function SidebarThreadGroup(props: {
   const snoozed = section === "snoozed";
   // Pinning promotes snoozed and settled threads, so those sections do not offer it.
   // A heading in Working lists only the members that are away working; pin those one by one.
-  const pinnable = !settled && !snoozed && section !== "working";
+  const pinnable = !settled && !snoozed && section !== "working" && section !== "needsInput";
   const m = useMessages();
   const [presets, setPresets] = useState<readonly SnoozePreset[]>([]);
   const [destinations, setDestinations] = useState<readonly ThreadGroupDestination[]>([]);
@@ -386,7 +388,11 @@ export function SidebarThreadGroup(props: {
         type="button"
         data-sidebar-row={id}
         data-sidebar-parent={
-          section === "active" || section === "pinned" ? undefined : `shelf:${section}`
+          section === "active" || section === "pinned"
+            ? undefined
+            : section === "needsInput"
+              ? "shelf:needs-input"
+              : `shelf:${section}`
         }
         aria-expanded={!collapsed}
         onClick={props.onToggle}
