@@ -1,9 +1,10 @@
 /* oxlint-disable t3code/no-untranslated-copy -- English-only fork */
 import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
-import { ArrowDownIcon, ArrowUpIcon, PlusIcon, Trash2Icon } from "lucide-react";
+import { ArrowDownIcon, ArrowUpIcon, PlusIcon, Trash2Icon, XIcon } from "lucide-react";
 import { useState } from "react";
 import { useSidebarProjectGroups } from "~/hooks/useSidebarProjectGroups";
 import { useQuietThreadShells } from "~/state/entities";
+import { threadIdOfKey } from "../sidebar/spaces/sidebarSpaces.logic";
 import { useSidebarSpacesStore } from "../sidebar/spaces/sidebarSpacesStore";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
@@ -17,14 +18,18 @@ export function SpacesSettingsPanel() {
   const projects = pickableProjectGroups(projectGroups);
   const threads = useQuietThreadShells();
   const groups = new Map<string, string>();
+  const threadTitles = new Map<string, string>();
   for (const thread of threads) {
     if (thread.group && thread.archivedAt === null) groups.set(thread.group.id, thread.group.name);
+    // By thread id: a listed thread is found on whichever machine it loaded from.
+    threadTitles.set(thread.id, thread.title);
   }
   return (
     <SettingsPageContainer>
       <SpacesEditor
         projects={new Map(projects.map((p) => [p.projectKey, p.displayName]))}
         groups={groups}
+        threadTitles={threadTitles}
       />
       <AutomationsSpaceSection />
       <SpaceSwitchingSection />
@@ -35,9 +40,11 @@ export function SpacesSettingsPanel() {
 function SpacesEditor({
   projects,
   groups,
+  threadTitles,
 }: {
   projects: ReadonlyMap<string, string>;
   groups: ReadonlyMap<string, string>;
+  threadTitles: ReadonlyMap<string, string>;
 }) {
   const store = useSidebarSpacesStore();
   const [draft, setDraft] = useState("");
@@ -66,7 +73,7 @@ function SpacesEditor({
                 <span className="ml-auto shrink-0 text-xs text-muted-foreground">
                   {space.rest
                     ? "Everything else"
-                    : `${space.projectKeys.length} ${space.projectKeys.length === 1 ? "project" : "projects"} · ${space.groupIds?.length ?? 0} ${space.groupIds?.length === 1 ? "group" : "groups"}`}
+                    : `${space.projectKeys.length} ${space.projectKeys.length === 1 ? "project" : "projects"} · ${space.groupIds?.length ?? 0} ${space.groupIds?.length === 1 ? "group" : "groups"}${space.threadKeys?.length ? ` · ${space.threadKeys.length} ${space.threadKeys.length === 1 ? "thread" : "threads"}` : ""}`}
                 </span>
               </button>
               <Button
@@ -131,7 +138,15 @@ function SpacesEditor({
           )}
         </div>
       </SettingsSection>
-      {active && <SpaceEditor key={active.id} id={active.id} projects={projects} groups={groups} />}
+      {active && (
+        <SpaceEditor
+          key={active.id}
+          id={active.id}
+          projects={projects}
+          groups={groups}
+          threadTitles={threadTitles}
+        />
+      )}
     </>
   );
 }
@@ -140,10 +155,12 @@ function SpaceEditor({
   id,
   projects,
   groups,
+  threadTitles,
 }: {
   id: string;
   projects: ReadonlyMap<string, string>;
   groups: ReadonlyMap<string, string>;
+  threadTitles: ReadonlyMap<string, string>;
 }) {
   const store = useSidebarSpacesStore();
   const space = store.spaces.find((s) => s.id === id);
@@ -196,7 +213,7 @@ function SpaceEditor({
       description={
         space.rest
           ? "Lists threads whose project and group are both outside your other Spaces. Membership updates automatically."
-          : "Choose whole projects or individual thread groups. New threads in either appear automatically."
+          : "Choose whole projects or individual thread groups. New threads in either appear automatically. Add a single thread from its right-click menu."
       }
     >
       <div className="flex flex-col gap-4 p-3">
@@ -250,10 +267,56 @@ function SpaceEditor({
               {choices("Projects", "projectKeys", projects)}
               {choices("Thread groups", "groupIds", groups)}
             </div>
+            {space.threadKeys?.length ? (
+              <ThreadMembers
+                spaceId={id}
+                spaceName={space.name}
+                threadKeys={space.threadKeys}
+                threadTitles={threadTitles}
+              />
+            ) : null}
           </>
         )}
       </div>
     </SettingsSection>
+  );
+}
+
+/** Threads the Space lists directly; one that no longer loads reads as unavailable. */
+function ThreadMembers(props: {
+  spaceId: string;
+  spaceName: string;
+  threadKeys: readonly string[];
+  threadTitles: ReadonlyMap<string, string>;
+}) {
+  const toggleMember = useSidebarSpacesStore((state) => state.toggleMember);
+  return (
+    <section className="min-w-0">
+      <h3 className="mb-1 text-xs font-medium text-muted-foreground">
+        Threads · {props.threadKeys.length}
+      </h3>
+      <ul>
+        {props.threadKeys.map((key) => {
+          const label = props.threadTitles.get(threadIdOfKey(key)) ?? `Unavailable · ${key}`;
+          return (
+            <li
+              key={key}
+              className="flex items-center gap-2 rounded-md px-1.5 py-1 text-sm hover:bg-accent"
+            >
+              <span className="min-w-0 flex-1 break-all">{label}</span>
+              <Button
+                variant="ghost-muted"
+                size="icon-sm"
+                aria-label={`Remove ${label} from ${props.spaceName}`}
+                onClick={() => toggleMember(props.spaceId, "threadKeys", key)}
+              >
+                <XIcon />
+              </Button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }
 
