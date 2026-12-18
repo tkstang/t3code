@@ -109,8 +109,8 @@ Upgrade checks in the desktop app (a browser build never shows the menu item):
 
 - The terminal drawers look windows up through thread pop-outs only; in a Space window they
   may act on the main window's copy. Thread find, the link-PR dialog and panel focus use
-  `threadWindowFor`, which picks a Space window showing the thread only while it has the
-  keyboard, so a thread open in both windows can find in the wrong one.
+  `threadWindowFor`: the thread's pop-out, else a Space window showing it that has the keyboard,
+  else the main window.
 - `SidebarProvider` reads the mobile breakpoint from the main window's width.
 - Jump hints (holding Mod) may show in both windows.
 - One empty draft per project, as upstream keeps it: New thread for a project whose empty draft the

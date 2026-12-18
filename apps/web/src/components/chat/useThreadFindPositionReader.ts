@@ -99,7 +99,13 @@ export function useThreadFindPositionReader({
         contentInsetEndAdjustment,
       );
     };
-    return attachThreadFindTimeline({ threadKey, readPosition: read, navigate });
+    return attachThreadFindTimeline({
+      threadKey,
+      readPosition: read,
+      navigate,
+      // custom: a thread open in two windows has a timeline in each (tkstang/space-window)
+      view: timelineViewportElement.ownerDocument.defaultView ?? undefined,
+    });
   }, [
     contentInsetEndAdjustment,
     m,
