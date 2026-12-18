@@ -56,6 +56,20 @@ export type HomeThread = Pick<
     >;
   };
 
+/**
+ * Custom (tkstang/home-hidden): Home lists only the threads the sidebar's Filters list, across
+ * every Space. `filteredKeys` (`environmentId:threadId`) is what the Filters leave out; they
+ * never leave out a thread waiting on the user, so its question or approval still reaches
+ * Waiting for you, as it reaches the sidebar's Needs input (dec_qaklr4zcd3ht).
+ */
+export function listedBySidebarFilters<T extends Pick<HomeThread, "environmentId" | "id">>(
+  threads: ReadonlyArray<T>,
+  filteredKeys: ReadonlySet<string>,
+): ReadonlyArray<T> {
+  if (filteredKeys.size === 0) return threads;
+  return threads.filter((thread) => !filteredKeys.has(`${thread.environmentId}:${thread.id}`));
+}
+
 /** Why a thread is on the "Waiting for you" panel, most urgent first. */
 export type WaitingReason = "approval" | "input" | "request" | "failed" | "limited" | "finished";
 
