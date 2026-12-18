@@ -71,8 +71,12 @@ export function threadFindStoreOf(view: Window): typeof useThreadFindStore {
 /** The window whose find a command on the thread acts on. */
 function findWindowFor(threadKey: string): Window | undefined {
   const threadRef = parseScopedThreadKey(threadKey);
-  // custom: or the Space window showing it that has the keyboard (tkstang/space-window)
-  return (threadRef ? threadWindowFor(threadRef) : undefined) ?? globalThis.window;
+  // custom: or the Space window showing it, or its side chat's parent, that has the keyboard (tkstang/space-window)
+  return (
+    (threadRef
+      ? (threadWindowFor(threadRef) ?? threadWindowFor(rightPanelHostRef(threadRef)))
+      : undefined) ?? globalThis.window
+  );
 }
 
 /** The find of the window that shows the thread. */
@@ -97,8 +101,8 @@ function timelineFor(threadKey: string): ThreadFindTimeline | null {
   const view = findWindowFor(threadKey);
   let found: ThreadFindTimeline | null = null;
   for (const timeline of attachedTimelines) {
-    if (timeline.threadKey !== threadKey) continue;
-    if (found?.view === view && timeline.view !== view) continue;
+    // A timeline in another window never stands in for this one's.
+    if (timeline.threadKey !== threadKey || (timeline.view && timeline.view !== view)) continue;
     found = timeline;
   }
   return found;

@@ -75,7 +75,8 @@ export function LinkPullRequestDialogHost() {
   const view = useOwnerWindow();
   if (threadRef === null || linking.mode === "unsupported") return null;
   // Every chat view hosts this dialog; only the window that shows the thread opens it.
-  if ((dialogWindows.get(threadRef) ?? window) !== view) return null;
+  const asked = dialogWindows.get(threadRef);
+  if ((asked !== undefined && !asked.closed ? asked : window) !== view) return null;
   return (
     <LinkPullRequestDialog
       open
