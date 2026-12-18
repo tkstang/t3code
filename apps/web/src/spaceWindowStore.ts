@@ -10,6 +10,7 @@ import {
   makeNodesWithThisDocument,
   mirrorDocumentStyles,
   registerFocusedSpaceWindowReader,
+  registerSpaceWindowsShowingReader,
   stylesLoaded,
   useThreadPopoutStore,
 } from "./threadPopoutStore";
@@ -64,6 +65,17 @@ export function workingSpaceWindow(): SpaceWindow | undefined {
 
 // The clipboard of the window with the keyboard, which `focusedClipboard` serves.
 registerFocusedSpaceWindowReader(() => focusedSpaceWindow()?.window);
+registerSpaceWindowsShowingReader((threadRef) => {
+  const { windows, openTargets } = useSpaceWindowStore.getState();
+  return windows.flatMap((entry) => {
+    const shown = readShownThreadRef(openTargets[entry.spaceId] ?? null);
+    return shown !== null &&
+      shown.environmentId === threadRef.environmentId &&
+      shown.threadId === threadRef.threadId
+      ? [entry.window]
+      : [];
+  });
+});
 
 /** Raises the Space's window, and says whether it has one. */
 export function revealSpaceWindow(spaceId: string): boolean {
@@ -90,6 +102,16 @@ function readSentTo(target: ThreadRouteTarget | null | undefined): ScopedThreadR
   return drafts.getDraftSession(target.draftId) === null
     ? drafts.getPromotedDraftRedirect(target.draftId)
     : null;
+}
+
+/** The thread a window's open item shows: a draft's own until sent, then the one it became. */
+function readShownThreadRef(target: ThreadRouteTarget | null): ScopedThreadRef | null {
+  if (target === null) return null;
+  if (target.kind === "server") return target.threadRef;
+  const session = useComposerDraftStore.getState().getDraftSession(target.draftId);
+  return session === null
+    ? readSentTo(target)
+    : { environmentId: session.environmentId, threadId: session.threadId };
 }
 
 /**

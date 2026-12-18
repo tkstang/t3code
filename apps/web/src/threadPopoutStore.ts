@@ -125,6 +125,28 @@ let readFocusedSpaceWindow: () => Window | undefined = () => undefined;
 export function registerFocusedSpaceWindowReader(read: () => Window | undefined): void {
   readFocusedSpaceWindow = read;
 }
+let readSpaceWindowsShowing: (threadRef: ScopedThreadRef) => Window[] = () => [];
+export function registerSpaceWindowsShowingReader(
+  read: (threadRef: ScopedThreadRef) => Window[],
+): void {
+  readSpaceWindowsShowing = read;
+}
+
+/** The Space windows whose chat shows the thread. */
+export function spaceWindowsShowing(threadRef: ScopedThreadRef): Window[] {
+  return readSpaceWindowsShowing(threadRef);
+}
+
+/**
+ * The window a command on the thread belongs to: its pop-out, or else a Space window showing it
+ * that has the keyboard; undefined for the main window.
+ */
+export function threadWindowFor(threadRef: ScopedThreadRef): Window | undefined {
+  return (
+    threadPopoutWindow(threadRef) ??
+    readSpaceWindowsShowing(threadRef).find((view) => view.document.hasFocus())
+  );
+}
 
 /**
  * Raises the thread's window, and says whether it has one. A page cannot raise an Electron window

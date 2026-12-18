@@ -16,7 +16,7 @@ import { create, useStore } from "zustand";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import type { ThemeAppearance } from "~/themePalette";
 import { rightPanelHostRef } from "../../rightPanelStore";
-import { threadPopoutWindow } from "../../threadPopoutStore";
+import { spaceWindowsShowing, threadWindowFor } from "../../threadPopoutStore";
 import type { ThreadFindPositionReader, ThreadFindStart } from "./threadFind";
 
 export interface ThreadFindLocalSelection {
@@ -71,7 +71,13 @@ export function threadFindStoreOf(view: Window): typeof useThreadFindStore {
 /** The find of the window that shows the thread. */
 function findStoreFor(threadKey: string): typeof useThreadFindStore {
   const threadRef = parseScopedThreadKey(threadKey);
-  const view = threadRef ? threadPopoutWindow(threadRef) : undefined;
+  if (threadRef === null) return useThreadFindStore;
+  // custom: find opened in a Space window stays that window's (tkstang/space-window)
+  const openIn = spaceWindowsShowing(threadRef).find((view) => {
+    const state = popoutFindStores.get(view)?.getState();
+    return state?.threadKey === threadKey || state?.seed?.threadKey === threadKey;
+  });
+  const view = openIn ?? threadWindowFor(threadRef);
   return view ? threadFindStoreOf(view) : useThreadFindStore;
 }
 

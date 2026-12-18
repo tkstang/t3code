@@ -21,7 +21,7 @@ import { usePullRequestLinking } from "~/hooks/usePullRequestLinking";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { textDirection } from "~/textDirection";
-import { threadPopoutWindow } from "~/threadPopoutStore";
+import { threadWindowFor } from "~/threadPopoutStore";
 import { registerChatOverlay } from "../chat/threadOverlayRetention";
 import { Atom } from "effect/reactivity";
 import { Button } from "../ui/button";
@@ -70,7 +70,8 @@ export function LinkPullRequestDialogHost() {
   const view = useOwnerWindow();
   if (threadRef === null || linking.mode === "unsupported") return null;
   // Every chat view hosts this dialog; only the window that shows the thread opens it.
-  if ((threadPopoutWindow(threadRef) ?? window) !== view) return null;
+  // custom: or the Space window it was asked for in (tkstang/space-window)
+  if ((threadWindowFor(threadRef) ?? window) !== view) return null;
   return (
     <LinkPullRequestDialog
       open
