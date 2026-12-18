@@ -99,3 +99,4 @@ Upgrade checks in the combined app (standard sidebar, not project folders):
 Conflicts that needed judgment when the feature moved to a new nightly (`fork/dry-run.sh` prints these).
 
 - **6288** (2026-12-15), `threadList.ts` `activePlaces`: same spot as working-shelf-slots. Kept upstream's flat folder sort and this branch's `[...active, ...activeWorking]` in the order-key sort.
+- **6431** (2026-12-18), `Sidebar.tsx`: upstream reuses the partition's cached `searchableThreads` unless a drop is pending. The pending-drop list starts with `needsInputThreads`, like the partition's.
