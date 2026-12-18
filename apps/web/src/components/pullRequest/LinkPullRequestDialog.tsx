@@ -21,7 +21,7 @@ import { usePullRequestLinking } from "~/hooks/usePullRequestLinking";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { textDirection } from "~/textDirection";
-import { threadPopoutWindow } from "~/threadPopoutStore";
+import { threadWindowFor } from "~/threadPopoutStore";
 import { registerChatOverlay } from "../chat/threadOverlayRetention";
 import { Atom } from "effect/reactivity";
 import { Button } from "../ui/button";
@@ -52,10 +52,15 @@ registerChatOverlay((shown) => {
   }
 });
 
+// custom: the window the dialog was asked for in, decided once per request (tkstang/space-window)
+const dialogWindows = new WeakMap<ScopedThreadRef, Window>();
+
 export function openLinkPullRequestDialog(threadRef: ScopedThreadRef): void {
   const current = appAtomRegistry.get(linkPullRequestDialogThreadAtom);
   if (current !== null && scopedThreadKey(current) === scopedThreadKey(threadRef)) return;
-  appAtomRegistry.set(linkPullRequestDialogThreadAtom, { ...threadRef });
+  const request = { ...threadRef };
+  dialogWindows.set(request, threadWindowFor(threadRef) ?? window);
+  appAtomRegistry.set(linkPullRequestDialogThreadAtom, request);
 }
 
 interface LinkPullRequestDialogProps {
@@ -70,7 +75,8 @@ export function LinkPullRequestDialogHost() {
   const view = useOwnerWindow();
   if (threadRef === null || linking.mode === "unsupported") return null;
   // Every chat view hosts this dialog; only the window that shows the thread opens it.
-  if ((threadPopoutWindow(threadRef) ?? window) !== view) return null;
+  const asked = dialogWindows.get(threadRef);
+  if ((asked !== undefined && !asked.closed ? asked : window) !== view) return null;
   return (
     <LinkPullRequestDialog
       open

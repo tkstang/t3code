@@ -24,6 +24,8 @@ import { AddProjectToMachineDialogHost } from "../components/AddProjectToMachine
 import { ThreadHandoffDialogHost } from "../components/chat/ThreadHandoffDialog";
 import { ThreadGroupDialogHost } from "../components/ThreadGroupDialog";
 import { ThreadPopoutHost } from "../components/ThreadPopoutHost";
+// custom: a Space in its own window (tkstang/space-window)
+import { SpaceWindowHost } from "../components/SpaceWindowHost";
 import { GuestShareDialogHost } from "../components/chat/GuestShareControls";
 import { ThreadWorkspaceDialogHost } from "../components/chat/ThreadWorkspaceDialog";
 import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
@@ -233,6 +235,8 @@ function RootRouteBranch() {
       </AppSidebarLayout>
       {/* Beside the layout, so a pop-out does not read the main window's sidebar state. */}
       <ThreadPopoutHost />
+      {/* custom: a Space in its own window (tkstang/space-window) */}
+      <SpaceWindowHost />
     </CommandPalette>
   );
 

@@ -59,6 +59,7 @@ import { useUiStateStore } from "../uiStateStore";
 import type { Project } from "../types";
 import Sidebar from "./Sidebar";
 import { useSidebarSpacesStore } from "./sidebar/spaces/sidebarSpacesStore";
+import { type SidebarHost, SidebarHostContext } from "./sidebar/sidebarHost";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
 import { SharedTooltipProvider } from "./ui/shared-tooltip";
@@ -1639,4 +1640,80 @@ it("keeps even the open thread out of Unspaced while its group or project belong
   await expect.element(screen.getByText("Thread 1")).not.toBeInTheDocument();
   await act(() => useSidebarSpacesStore.getState().removeSpace("pmc"));
   await expect.element(screen.getByText("Thread 2").first()).toBeInTheDocument();
+});
+
+// Custom (tkstang/space-window): a Space window's sidebar lists its one Space whatever the main
+// window holds, and opens rows and new threads in its own window instead of navigating.
+it("lists a Space window's fixed Space and opens a row there, leaving the route alone", async () => {
+  using stack = new DisposableStack();
+  const original = useSidebarSpacesStore.getState();
+  const ui = useUiStateStore.getState();
+  stack.defer(() => useSidebarSpacesStore.setState(original));
+  stack.defer(() => ui.setSidebarProjectScopeKeys(ui.sidebarProjectScopeKeys));
+  // The main window holds All.
+  ui.setSidebarProjectScopeKeys([]);
+  const web = project("web"),
+    work = project("work");
+  const routeThread = threadShell(web.id, 0);
+  const spaceThread = threadShell(work.id, 1);
+  const routeThreadRef = scopeThreadRef(routeThread.environmentId, routeThread.id);
+  vi.mocked(useProjects).mockReturnValue([web, work]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([routeThread, spaceThread]);
+  vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: routeThreadRef });
+  const startThread = vi.fn();
+  vi.mocked(useHandleNewThread).mockReturnValue({
+    activeDraftThread: null,
+    activeThread: null,
+    defaultProjectRef: null,
+    defaultProjectFallbackReady: true,
+    handleNewThread: startThread,
+    routeDraftId: null,
+    routeThreadRef,
+  });
+  useSidebarSpacesStore.setState({
+    spaces: [{ id: "pmc", name: "PMC", projectKeys: ["local:/projects/work"] }],
+    selection: null,
+  });
+  const open = vi.fn();
+  const newThread = vi.fn();
+  const host: SidebarHost = {
+    openTarget: null,
+    readOpenThreadRef: () => null,
+    open,
+    newThread,
+    fixedSpace: {
+      name: "PMC",
+      selection: { spaceId: "pmc", appliedKeys: ["local:/projects/work"] },
+      scopeKeys: ["local:/projects/work"],
+    },
+  };
+  await using screen = await render(
+    <SidebarHostContext value={host}>
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>
+    </SidebarHostContext>,
+    { router: "/local/thread-0" },
+  );
+  const navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
+
+  await expect.element(screen.getByText("PMC", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("Thread 1").first()).toBeInTheDocument();
+  // Not the main window's open thread, and no Space bar to switch with.
+  await expect.element(screen.getByText("Thread 0")).not.toBeInTheDocument();
+  await expect
+    .element(screen.getByRole("button", { name: "Spaces", exact: true }))
+    .not.toBeInTheDocument();
+
+  await screen.getByText("Thread 1").first().click();
+  expect(open).toHaveBeenCalledWith({
+    kind: "server",
+    threadRef: scopeThreadRef(spaceThread.environmentId, spaceThread.id),
+  });
+  expect(navigate).not.toHaveBeenCalled();
+
+  // Thomas, 2026-12-18: the window starts the thread, not the main window's handler.
+  await userEvent.click(screen.getByRole("button", { name: "New thread", exact: true }));
+  expect(newThread).toHaveBeenCalledOnce();
+  expect(startThread).not.toHaveBeenCalled();
 });

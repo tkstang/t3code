@@ -1,6 +1,7 @@
 /* oxlint-disable t3code/no-untranslated-copy -- personal English-only customization */
 import { useState } from "react";
 
+import { useSidebarSpaceScope } from "../sidebarHost";
 import { useSidebarSpacesStore } from "./sidebarSpacesStore";
 import {
   resolveListedHeldSpace,
@@ -15,8 +16,8 @@ import {
  */
 export function useListedScopeKeys(persistedScopeKeys: ReadonlyArray<string>) {
   const spaces = useSidebarSpacesStore((state) => state.spaces);
-  const selection = useSidebarSpacesStore((state) => state.selection);
-  const narrowing = useSidebarSpacesStore((state) => state.narrowing);
+  // custom: a Space window's sidebar lists its fixed Space (tkstang/space-window)
+  const { selection, narrowing } = useSidebarSpaceScope();
   return resolveListedScopeKeys({ spaces, selection, narrowing }, persistedScopeKeys);
 }
 
@@ -26,8 +27,8 @@ export function useListedScopeKeys(persistedScopeKeys: ReadonlyArray<string>) {
  */
 export function useNarrowedSpace(persistedScopeKeys: ReadonlyArray<string>) {
   const spaces = useSidebarSpacesStore((state) => state.spaces);
-  const selection = useSidebarSpacesStore((state) => state.selection);
-  const narrowing = useSidebarSpacesStore((state) => state.narrowing);
+  // custom: a Space window's sidebar lists its fixed Space (tkstang/space-window)
+  const { selection, narrowing } = useSidebarSpaceScope();
   const listed = resolveListedHeldSpace({ spaces, selection, narrowing }, persistedScopeKeys);
   if (listed?.narrowing == null) return null;
   const name = spaces.find((space) => space.id === listed.space.id)?.name ?? listed.space.name;

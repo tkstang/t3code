@@ -3,7 +3,6 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
 import type { EnvironmentId } from "@t3tools/contracts";
 
 import { useSidebarProjectNamesOf } from "~/hooks/useSidebarProjectGroups";
-import { useUiStateStore } from "~/uiStateStore";
 
 import {
   describeSidebarFilterRows,
@@ -15,6 +14,7 @@ import {
   type SidebarFilterToggles,
 } from "./automationThreads.logic";
 import { compileHiddenFilters, isAutomationsSpaceHeld } from "./sidebarSpaces.logic";
+import { useSidebarSpaceScope } from "../sidebarHost";
 import { useSidebarSpacesStore } from "./sidebarSpacesStore";
 import { useAutomationThreadKeys } from "./useAutomationThreadKeys";
 import type { SpaceRouteReveal } from "./useSpaceRouteReveal";
@@ -43,8 +43,8 @@ export function useSidebarInboxThreads(input: {
   readonly projectNamesOf: (thread: EnvironmentThreadShell) => ReadonlyArray<string>;
 }) {
   const automationsSpaceEnabled = useSidebarSpacesStore((state) => state.automationsSpaceEnabled);
-  const selection = useSidebarSpacesStore((state) => state.selection);
-  const persistedScopeKeys = useUiStateStore((state) => state.sidebarProjectScopeKeys);
+  // custom: a Space window's sidebar lists its fixed Space (tkstang/space-window)
+  const { selection, persistedScopeKeys } = useSidebarSpaceScope();
   const { filters, rows, toggles } = useSidebarFilterRows(input);
   const { showHiddenProjects } = toggles;
   const options: SidebarFilterOptions = {

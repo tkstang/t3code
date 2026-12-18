@@ -1,7 +1,13 @@
 import { Fragment, type ReactNode, useEffect, useEffectEvent, useState } from "react";
 
 import { OwnerWindowContext } from "../lib/ownerWindow";
-import { useThreadPopoutStore, useWorkingThreadPopout } from "../threadPopoutStore";
+// custom: Space windows too (tkstang/space-window)
+import {
+  isPopoutSurfaceOpen,
+  subscribePopoutSurfaces,
+  usePopoutSurfaceClosed,
+  useWorkingPopoutSurface,
+} from "../popoutSurface";
 import { PortalContainerContext } from "./ui/portal-container";
 
 /**
@@ -16,12 +22,10 @@ export function DialogWindow(props: {
   readonly children: ReactNode;
 }) {
   const { open = true } = props;
-  const working = useWorkingThreadPopout();
+  const working = useWorkingPopoutSurface();
   // The window of the latest opening; `popout` is undefined for the main window.
   const [pin, setPin] = useState({ open, popout: working, windowsClosed: 0 });
-  const windowClosed = useThreadPopoutStore(
-    (state) => pin.popout !== undefined && !state.popouts.includes(pin.popout),
-  );
+  const windowClosed = usePopoutSurfaceClosed(pin.popout);
   if (windowClosed) {
     // What is left of the dialog is in a window that is gone, and the new key below drops it. A
     // dialog that is still open, such as the next queued confirmation, opens again here.
@@ -36,10 +40,10 @@ export function DialogWindow(props: {
   useEffect(() => {
     if (!open || popout === undefined) return;
     const cancelIfClosed = () => {
-      if (!useThreadPopoutStore.getState().popouts.includes(popout)) cancel();
+      if (!isPopoutSurfaceOpen(popout)) cancel();
     };
     cancelIfClosed();
-    return useThreadPopoutStore.subscribe(cancelIfClosed);
+    return subscribePopoutSurfaces(cancelIfClosed);
   }, [open, popout]);
 
   return (

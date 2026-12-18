@@ -1,6 +1,6 @@
 import type { ConfirmDialogOptions, ConfirmDialogVariant } from "@t3tools/contracts";
 
-import { useThreadPopoutStore } from "./threadPopoutStore";
+import { workingPopoutSurface } from "./popoutSurface";
 
 type Confirmation = {
   readonly message: string;
@@ -85,8 +85,8 @@ export function confirmDialogsFor(view: Window) {
 }
 
 function workingWindow() {
-  const { popouts, workingKey } = useThreadPopoutStore.getState();
-  return popouts.find((popout) => popout.key === workingKey)?.window ?? globalThis.window;
+  // custom: Space windows too (tkstang/space-window)
+  return workingPopoutSurface()?.window ?? globalThis.window;
 }
 
 /** Undefined means no themed host is available. */

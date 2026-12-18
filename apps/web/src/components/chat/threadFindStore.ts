@@ -16,7 +16,7 @@ import { create, useStore } from "zustand";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import type { ThemeAppearance } from "~/themePalette";
 import { rightPanelHostRef } from "../../rightPanelStore";
-import { threadPopoutWindow } from "../../threadPopoutStore";
+import { threadWindowFor } from "../../threadPopoutStore";
 import type { ThreadFindPositionReader, ThreadFindStart } from "./threadFind";
 
 export interface ThreadFindLocalSelection {
@@ -68,10 +68,20 @@ export function threadFindStoreOf(view: Window): typeof useThreadFindStore {
   return store;
 }
 
+/** The window whose find a command on the thread acts on. */
+function findWindowFor(threadKey: string): Window | undefined {
+  const threadRef = parseScopedThreadKey(threadKey);
+  // custom: or the Space window showing it, or its side chat's parent, that has the keyboard (tkstang/space-window)
+  return (
+    (threadRef
+      ? (threadWindowFor(threadRef) ?? threadWindowFor(rightPanelHostRef(threadRef)))
+      : undefined) ?? globalThis.window
+  );
+}
+
 /** The find of the window that shows the thread. */
 function findStoreFor(threadKey: string): typeof useThreadFindStore {
-  const threadRef = parseScopedThreadKey(threadKey);
-  const view = threadRef ? threadPopoutWindow(threadRef) : undefined;
+  const view = findWindowFor(threadKey);
   return view ? threadFindStoreOf(view) : useThreadFindStore;
 }
 
@@ -81,14 +91,20 @@ interface ThreadFindTimeline {
   readonly readPosition: ThreadFindPositionReader;
   /** Opening find is manual navigation: it releases live follow. */
   readonly navigate: () => void;
+  readonly view?: Window | undefined;
 }
 
 // One per mounted timeline, as a side chat shows its own beside the thread's.
 const attachedTimelines = new Set<ThreadFindTimeline>();
 
 function timelineFor(threadKey: string): ThreadFindTimeline | null {
+  const view = findWindowFor(threadKey);
   let found: ThreadFindTimeline | null = null;
-  for (const timeline of attachedTimelines) if (timeline.threadKey === threadKey) found = timeline;
+  for (const timeline of attachedTimelines) {
+    // A timeline in another window never stands in for this one's.
+    if (timeline.threadKey !== threadKey || (timeline.view && timeline.view !== view)) continue;
+    found = timeline;
+  }
   return found;
 }
 

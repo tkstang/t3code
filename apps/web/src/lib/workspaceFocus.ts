@@ -2,7 +2,7 @@ import type { AnyRouter } from "@tanstack/react-router";
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { dismissContextMenu } from "../contextMenuFallback";
 import { useRightPanelStore } from "../rightPanelStore";
-import { threadPopoutWindow } from "../threadPopoutStore";
+import { threadWindowFor } from "../threadPopoutStore";
 
 const AREA_SELECTOR = "[data-workspace-area]";
 // Excludes non-modal notifications and non-dialog popups; recovery focuses only open dialogs.
@@ -459,7 +459,8 @@ export function startWorkspaceFocus(router: AnyRouter): () => void {
       if (next?.isOpen && (!before?.isOpen || next.activeSurfaceId !== before.activeSurfaceId)) {
         // The panel of a thread in its own window is in that window.
         const threadRef = parseScopedThreadKey(threadKey);
-        const view = threadRef ? threadPopoutWindow(threadRef) : undefined;
+        // custom: or the Space window it was opened in (tkstang/space-window)
+        const view = threadRef ? threadWindowFor(threadRef) : undefined;
         requestWorkspaceFocus({ area: "panel" }, view?.document);
       }
     }
