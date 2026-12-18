@@ -1,3 +1,4 @@
+import { GroupSpaceMenu } from "./spaces/SpaceMembershipMenu";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
@@ -534,6 +535,7 @@ export function SidebarThreadGroup(props: {
               <T>New thread in group</T>
             </MenuItem>
           )}
+          <GroupSpaceMenu id={group.id} name={group.name} />
           <MenuSeparator />
           {pinnable ? (
             <MenuItem disabled={!props.canPin} onClick={() => props.onPin(id)}>
