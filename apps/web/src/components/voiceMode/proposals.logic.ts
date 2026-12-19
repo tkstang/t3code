@@ -339,9 +339,8 @@ async function launchProposal(
     const heardAs = context.skills.some((other) => {
       if (other === skill.name) return false;
       const plain = normalizeSpoken(skillWords(other, ""));
-      return (
-        said === plain || said.startsWith(`${normalizeSpoken(`running the skill ${other}`)} with `)
-      );
+      const withArgs = `${normalizeSpoken(`running the skill ${other}`)} with`;
+      return said === plain || said === withArgs || said.startsWith(`${withArgs} `);
     });
     if (heardAs) return { ok: false, code: "skill-ambiguous" };
   }
@@ -413,6 +412,8 @@ function skillPrompt(
   // by single hyphens or underscores. Providers strip trailing punctuation ("review." runs "review").
   if (!/^[a-z0-9]+(?:[-_][a-z0-9]+)*$/iu.test(skill)) return { code: "skill-name-invalid" };
   const trimmed = typeof extra === "string" ? extra.trim() : "";
+  // Arguments are read back as words, so they must have some: "!" alone is silent.
+  if (trimmed !== "" && normalizeSpoken(trimmed) === "") return { code: "input-invalid" };
   // Only the allowed skill runs: arguments naming another would run it too.
   if (namesASkill(trimmed)) return { code: "prompt-names-a-skill" };
   return {

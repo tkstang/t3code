@@ -400,4 +400,20 @@ describe("propose_action", () => {
       ),
     ).toContain("running the skill review, with: 'the API'");
   });
+
+  it("refuses a skill whose words end where another's arguments would start, and silent arguments", async () => {
+    const pair = { ...context(), skills: ["review", "review-with"] };
+    expect(
+      await readBack(
+        { action: "run-skill", machine: "dev", project: "stoa", skill: "review-with" },
+        pair,
+      ),
+    ).toBe("skill-ambiguous");
+    expect(
+      await readBack(
+        { action: "run-skill", machine: "dev", project: "stoa", skill: "debrief", arguments: "!" },
+        context(),
+      ),
+    ).toBe("input-invalid");
+  });
 });

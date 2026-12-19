@@ -18,12 +18,12 @@ session's transcript stays in the panel until it is closed or the next session s
 
 ## Status
 
-| Step | Scope                                                                                                                    | State                                                 |
-| ---- | ------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------- |
-| 0    | Settings, key fetch, the Realtime socket, two-way audio, the panel                                                       | built                                                 |
-| 1    | Read tools (`get_attention`, `find_threads`, `get_thread_status`, `get_activity`, `focus_thread`) and single-thread mode | built                                                 |
-| 2    | `propose_action` and `cancel_last_action` with the ported gate and the 2 s undo delay; skill runs as launches            | built; Codex review rounds 1–8 fixed, round 9 pending |
-| 3    | Reading a launched skill's result when its thread finishes                                                               | next                                                  |
+| Step | Scope                                                                                                                    | State                                                  |
+| ---- | ------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------ |
+| 0    | Settings, key fetch, the Realtime socket, two-way audio, the panel                                                       | built                                                  |
+| 1    | Read tools (`get_attention`, `find_threads`, `get_thread_status`, `get_activity`, `focus_thread`) and single-thread mode | built                                                  |
+| 2    | `propose_action` and `cancel_last_action` with the ported gate and the 2 s undo delay; skill runs as launches            | built; Codex review rounds 1–9 fixed, round 10 pending |
+| 3    | Reading a launched skill's result when its thread finishes                                                               | next                                                   |
 
 ## Base and upgrade
 
@@ -116,5 +116,16 @@ Upgrade checks:
   commands; `voiceModeLaunch.ts` resolves a launch's machine, project, model and mode.
 - Pure ports keep Switchboard's tests: `pcm`, `spend`, `redact` and the session (gate cases follow
   with the gate). Timing tests that read the wall clock were dropped (T3's lint forbids them).
+
+## Known limits
+
+Accepted after the cross-model review (rounds 1–9); each needs Thomas's say before it changes:
+
+- A spoken read-back can't carry punctuation: reply, steer, answer or skill-argument text that
+  differs only in punctuation ("--force" and "force") reads back the same. Text that masking would
+  change is refused; other punctuation is sent as written.
+- Skill runs are checked for sounding like another allowlisted skill, not like skills installed
+  but not allowlisted, which the page can't list.
+- The 300 ms guard is measured with latency estimates; a device slower than them shortens it.
 
 ## Ports
