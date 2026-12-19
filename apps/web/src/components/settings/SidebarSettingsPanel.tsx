@@ -24,9 +24,39 @@ export function SidebarSettingsPanel() {
   const threads = useQuietThreadShells();
   return (
     <SettingsPageContainer>
+      <EverySpaceSection />
       <HiddenThreadsSection projectGroups={projectGroups} threads={threads} />
       <EnvironmentNicknamesSection />
     </SettingsPageContainer>
+  );
+}
+
+/** Custom (tkstang/every-space): the Filters menu's Every Space switches. */
+function EverySpaceSection() {
+  const needsInput = useSidebarSpacesStore((state) => state.needsInputEverySpace);
+  const working = useSidebarSpacesStore((state) => state.workingEverySpace);
+  const setFilter = useSidebarSpacesStore((state) => state.setFilter);
+  return (
+    <SettingsSection
+      id="sidebar-every-space"
+      title="Every Space"
+      description="List threads from other Spaces after the held Space's own, under Other Spaces. The filters still apply. Also in the sidebar's Filters menu."
+    >
+      <label className="flex items-center justify-between gap-3 p-3 text-sm">
+        Needs input from all Spaces
+        <Switch
+          checked={needsInput}
+          onCheckedChange={(checked) => setFilter("needsInputEverySpace", checked === true)}
+        />
+      </label>
+      <label className="flex items-center justify-between gap-3 border-t p-3 text-sm">
+        Working from all Spaces
+        <Switch
+          checked={working}
+          onCheckedChange={(checked) => setFilter("workingEverySpace", checked === true)}
+        />
+      </label>
+    </SettingsSection>
   );
 }
 

@@ -397,6 +397,15 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "sidebar-every-space",
+    title: msg("Every Space"),
+    to: "/settings/sidebar",
+    searchTerms: [
+      msg("needs input working other spaces all spaces sidebar filters"),
+      CUSTOM_T3_LABEL,
+    ],
+  },
+  {
     id: "automations-space",
     title: msg("Automations Space"),
     to: "/settings/spaces",

@@ -3,6 +3,7 @@ import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  appendEverySpaceRows,
   ALL_SPACE_ID,
   AUTOMATIONS_SPACE_ID,
   compileHiddenFilters,
@@ -545,6 +546,33 @@ describe("environment nicknames", () => {
     expect(resolveEnvironmentNickname(environmentNicknames, "a", "tstang-studio")).toBe("Studio");
     expect(resolveEnvironmentNickname(environmentNicknames, "b", "laptop")).toBe("laptop");
     expect(resolveEnvironmentNickname({ b: " " }, "b", "laptop")).toBe("laptop");
+  });
+});
+
+describe("appendEverySpaceRows", () => {
+  const row = (id: string, projectId: string) => ({ id, environmentId: "env", projectId });
+  it("lists the held Space's rows, then other Spaces' rows by Space, filtered and unrepeated", () => {
+    const own = row("own", "held");
+    const listed = [own];
+    const { rows, elsewhereKeys } = appendEverySpaceRows({
+      listed,
+      // Newest send first, as the every-Space partition lists them.
+      everySpace: [
+        row("loose", "none"),
+        row("b1", "b"),
+        own,
+        row("a1", "a"),
+        row("shown", "a"),
+        row("hidden", "a"),
+        row("b2", "b"),
+      ],
+      shownKeys: new Set(["own", "shown"]),
+      filteredKeys: new Set(["hidden"]),
+      keyOf: (thread) => thread.id,
+      memberships: [(thread) => thread.projectId === "a", (thread) => thread.projectId === "b"],
+    });
+    expect(rows.map((thread) => thread.id)).toEqual(["own", "a1", "b1", "b2", "loose"]);
+    expect([...elsewhereKeys]).toEqual(["a1", "b1", "b2", "loose"]);
   });
 });
 

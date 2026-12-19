@@ -54,11 +54,20 @@ function write(state: SidebarSpacesState) {
         showHiddenThreads: state.showHiddenThreads,
         showHiddenProjects: state.showHiddenProjects,
         showAutomations: state.showAutomations,
+        needsInputEverySpace: state.needsInputEverySpace,
+        workingEverySpace: state.workingEverySpace,
         automationsSpaceEnabled: state.automationsSpaceEnabled,
       } satisfies SidebarSpacesState),
     );
   } catch {}
 }
+
+export type SidebarFilterKey =
+  | "showHiddenThreads"
+  | "showHiddenProjects"
+  | "showAutomations"
+  | "needsInputEverySpace"
+  | "workingEverySpace";
 
 interface SidebarSpacesStore extends SidebarSpacesState {
   addSpace: (
@@ -75,10 +84,7 @@ interface SidebarSpacesStore extends SidebarSpacesState {
   setSelection: (selection: SidebarSpaceSelection | null) => void;
   moveSpace: (id: string, direction: -1 | 1) => void;
   setSwipeEnabled: (value: boolean) => void;
-  setFilter: (
-    filter: "showHiddenThreads" | "showHiddenProjects" | "showAutomations",
-    value: boolean,
-  ) => void;
+  setFilter: (filter: SidebarFilterKey, value: boolean) => void;
   setAutomationsSpaceEnabled: (value: boolean) => void;
   /** Adds an enabled rule and returns its id. */
   addHiddenRule: (rule?: Partial<Omit<HiddenRule, "id">>) => string;

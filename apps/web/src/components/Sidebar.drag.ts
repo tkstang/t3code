@@ -292,6 +292,19 @@ export function createSidebarSortingStrategy(input: {
     }
     const projected: SidebarListItem[] = [];
     const marker = (name: SidebarListMarker) => projected.push({ kind: "marker", marker: name });
+    // Custom (tkstang/every-space): the Other Spaces label stays before the row it opened.
+    const withElsewhere = (
+      list: readonly SidebarListItem[],
+      name: "needs-input-elsewhere" | "working-elsewhere",
+    ): readonly SidebarListItem[] => {
+      const at = items.findIndex((item) => item.kind === "marker" && item.marker === name);
+      const next = at < 0 ? undefined : items[at + 1];
+      if (next === undefined) return list;
+      const index = list.findIndex((item) => sidebarListItemId(item) === sidebarListItemId(next));
+      return index < 0
+        ? list
+        : [...list.slice(0, index), { kind: "marker", marker: name }, ...list.slice(index)];
+    };
     const section = (name: "active" | "settled") => {
       if (groups[name].length > 0) projected.push(...groups[name]);
       else marker(`${name}-placeholder`);
@@ -299,7 +312,7 @@ export function createSidebarSortingStrategy(input: {
     // Needs Input lists above Pinned and takes no drops, so its rows only keep their place.
     if (items.some((item) => item.kind === "marker" && item.marker === "needs-input-header")) {
       marker("needs-input-header");
-      projected.push(...groups.needsInput);
+      projected.push(...withElsewhere(groups.needsInput, "needs-input-elsewhere"));
     }
     marker("pinned-header");
     projected.push(...groups.pinned);
@@ -307,7 +320,7 @@ export function createSidebarSortingStrategy(input: {
     section("active");
     if (items.some((item) => item.kind === "marker" && item.marker === "working-header")) {
       marker("working-header");
-      projected.push(...groups.working);
+      projected.push(...withElsewhere(groups.working, "working-elsewhere"));
     }
     if (
       groups.snoozed.length > 0 ||
