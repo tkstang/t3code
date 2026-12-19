@@ -261,7 +261,7 @@ describe("propose_action", () => {
   });
 
   it("refuses a prompt that would run a skill outside the allowlist", async () => {
-    for (const prompt of ["Please run $deploy now", "/deploy the service"]) {
+    for (const prompt of ["Please run $deploy now", "/deploy the service", "/2review this"]) {
       expect(await readBack({ action: "launch", machine: "dev", project: "stoa", prompt })).toBe(
         "prompt-names-a-skill",
       );
@@ -300,6 +300,17 @@ describe("propose_action", () => {
           items: [
             { ...ITEM, project: "api" },
             { ...twin, project: "api" },
+          ],
+        }),
+      ),
+    ).toBe("target-ambiguous");
+    expect(
+      await readBack(
+        { action: "settle", thread: "t1" },
+        context({
+          items: [
+            { ...ITEM, project: "Ops-West" },
+            { ...twin, project: "Ops West" },
           ],
         }),
       ),

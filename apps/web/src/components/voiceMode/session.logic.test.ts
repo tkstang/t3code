@@ -345,7 +345,7 @@ describe("the voice session (voice design §1, §3)", () => {
         item_id: "u1",
         transcript: "Undo that.",
       });
-      expect(await pending).toBe("Undo that.");
+      expect(await pending).toEqual({ id: "u1", text: "Undo that." });
     });
 
     it("dates a frame by its capture time, so a late delivery can't make speech look later", async () => {
@@ -872,7 +872,8 @@ describe("the voice session (voice design §1, §3)", () => {
       h.transport.emit({
         type: "conversation.item.input_audio_transcription.completed",
         item_id: "early",
-        transcript: "yes",
+        // Echo of the read-back's closing: an early turn that doesn't refuse.
+        transcript: "okay to proceed",
       });
       await h.gate.settled();
       expect(h.submitted).toEqual([]);
@@ -885,7 +886,7 @@ describe("the voice session (voice design §1, §3)", () => {
       h.transport.emit({
         type: "conversation.item.input_audio_transcription.completed",
         item_id: "guard",
-        transcript: "yes",
+        transcript: "okay to proceed",
       });
       await h.gate.settled();
       expect(h.submitted).toEqual([]);

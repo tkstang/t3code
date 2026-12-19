@@ -16,7 +16,7 @@ import {
   type VoiceActRequest,
   type VoiceAnswer,
 } from "./intents.logic";
-import { READ_BACK_CLOSING } from "./readback.logic";
+import { normalizeSpoken, READ_BACK_CLOSING } from "./readback.logic";
 import { isToolError, itemOfHandle, objectArgs } from "./readTools.logic";
 import { questionSignature, type VoiceReads } from "./voiceReads.logic";
 import { SNOOZE_PRESETS, type SnoozePreset } from "./window.logic";
@@ -131,15 +131,24 @@ async function threadProposal(
   const target = { environmentId: item.environmentId, threadId: item.threadId };
   // The read-back must name one thread: a title another thread on the machine shares adds the
   // project, and one still shared is refused.
+  // Compared as they would be heard: redacted and bounded, then normalized like the read-back.
+  const heard = (name: "title" | "project" | "machine", text: string) =>
+    normalizeSpoken(field(name, text));
   const twins = context.reads
     .items()
     .filter(
       (other) =>
         other.key !== item.key &&
-        other.machine === item.machine &&
-        fold(other.title) === fold(item.title),
+        heard("machine", other.machine) === heard("machine", item.machine) &&
+        heard("title", other.title) === heard("title", item.title),
     );
-  if (twins.some((other) => item.project === undefined || other.project === item.project)) {
+  if (
+    twins.some(
+      (other) =>
+        item.project === undefined ||
+        heard("project", other.project ?? "") === heard("project", item.project),
+    )
+  ) {
     return { ok: false, code: "target-ambiguous" };
   }
   const title =
@@ -393,10 +402,7 @@ function closed(sentence: string): string {
 export function namesASkill(text: string): boolean {
   return (
     !text.matchAll(SKILL_MENTION_PATTERN).next().done ||
-    /(?:^|\s)\/[a-z][\w:.-]*(?=$|\s|[.,;:!?)])/iu.test(text)
+    // Any slash token: native commands and skills take any name, digits first included.
+    /(?:^|\s)\/\S/u.test(text)
   );
-}
-
-function fold(text: string): string {
-  return text.trim().replace(/\s+/gu, " ").toLowerCase();
 }

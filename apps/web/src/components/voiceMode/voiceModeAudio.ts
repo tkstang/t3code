@@ -5,6 +5,10 @@ import { requestMicrophone } from "../../speech/requestMicrophone";
 import captureUrl from "./captureWorklet.ts?worker&url";
 import type { PlayedReport } from "./pcm.logic";
 import playbackUrl from "./playbackWorklet.ts?worker&url";
+import { voiceClock } from "./voiceClock";
+
+/** Assumed microphone latency when the track doesn't report one: it only makes onsets earlier. */
+const DEFAULT_INPUT_LATENCY_MS = 100;
 
 export interface VoiceAudio {
   stop(): Promise<void>;
@@ -60,16 +64,25 @@ export async function startVoiceAudio(options: AudioOptions): Promise<VoiceAudio
     await audio.audioWorklet.addModule(playbackUrl);
     signal.throwIfAborted();
 
+    // Chromium reports `latency` (seconds); the DOM types don't list it.
+    const settings: MediaTrackSettings & { latency?: number } =
+      stream.getAudioTracks()[0]?.getSettings() ?? {};
+    const reported = settings.latency;
+    const inputLatencyMs =
+      typeof reported === "number" && reported > 0
+        ? Math.min(500, reported * 1000)
+        : DEFAULT_INPUT_LATENCY_MS;
     const capture = new AudioWorkletNode(audio, "t3-voice-mode-capture", { channelCount: 1 });
     capture.port.onmessage = ({ data }: MessageEvent<{ pcm?: unknown; endMs?: unknown }>) => {
       if (stopped || muted) return;
       const frame = data.pcm;
       if (!(frame instanceof Uint8Array) || frame.byteLength < 2 || frame.byteLength % 2 !== 0)
         return;
-      // How far the audio clock has run past the frame's end is how long it waited to get here.
+      // How far the audio clock has run past the frame's end is how long it waited to get here;
+      // the microphone's own latency comes before that. Both only move the time earlier.
       const waited =
         typeof data.endMs === "number" ? Math.max(0, audio.currentTime * 1000 - data.endMs) : 0;
-      options.frame(frame, Date.now() - waited);
+      options.frame(frame, voiceClock() - waited - inputLatencyMs);
       const pcm = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
       let peak = 0;
       for (let at = 0; at < frame.byteLength; at += 2)
@@ -97,9 +110,15 @@ export async function startVoiceAudio(options: AudioOptions): Promise<VoiceAudio
     }: MessageEvent<PlayedReport | { type: "level"; level: number }>) => {
       if (stopped) return;
       if ("type" in data) options.level?.(data.level, "output");
-      else options.played(data);
+      // A report says when samples left the worklet; they are heard after the output latency.
+      // Equal delays keep the reports in order.
+      else setTimeout(() => !stopped && options.played(data), outputLatencyMs);
     };
     playback.connect(audio.destination);
+    const outputLatencyMs = Math.min(
+      500,
+      ((audio.outputLatency || 0) + (audio.baseLatency || 0)) * 1000,
+    );
     offs.push(() => {
       playback.port.onmessage = null;
       playback.port.close();

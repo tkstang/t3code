@@ -17,6 +17,7 @@ import { VoiceActs, type ActView } from "./acts.logic";
 import { ReadBackGate } from "./gate.logic";
 import type { VoiceActRequest } from "./intents.logic";
 import { createToolHost } from "./toolHost.logic";
+import { voiceClock } from "./voiceClock";
 import { resolveLaunchTarget } from "./voiceModeLaunch";
 import { voiceModeSender } from "./voiceModeSender";
 import { startVoiceAudio, type VoiceAudio } from "./voiceModeAudio";
@@ -121,7 +122,7 @@ function tools(handles: HandleTable): VoiceTools {
   const owner = {};
   return createToolHost({
     acting: {
-      gate: new ReadBackGate(acts.forSession(owner)),
+      gate: new ReadBackGate(acts.forSession(owner), { now: voiceClock }),
       undo: () => acts.undo(owner),
       lastUserTurn: () => session.latestUserTurn(),
       launchTarget: (machine, project) =>
@@ -154,6 +155,8 @@ function followSelection(state: VoiceStateView) {
 }
 
 const session = new VoiceSession({
+  // The gate's timing evidence and the capture times share this clock.
+  now: voiceClock,
   connect: browserRealtime,
   key: () => fetchSessionKey(readVoiceModeSettings()),
   tools,

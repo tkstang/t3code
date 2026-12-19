@@ -137,14 +137,53 @@ describe("ReadBackGate", () => {
     expect(again.submitted).toEqual([echoed.request]);
   });
 
-  it("ignores speech that starts before the drain plus the guard: it never confirms", async () => {
-    const { gate, submitted, readBack, turn } = setup();
+  it("never confirms with speech inside the guard: even an early yes refuses (fork rule)", async () => {
+    const { gate, submitted, notes, readBack, turn } = setup();
     readBack();
     await turn("u1", CONFIRM_GUARD_MS - 1, "yes");
     expect(submitted).toEqual([]);
-    expect(gate.confirming()).toBe(true);
-    // The next turn, well after the guard, is the bound one.
+    expect(notes.at(-1)).toContain("spoke-too-soon");
+    expect(gate.open()).toBe(false);
     await turn("u2", 2_000, "yes");
+    expect(submitted).toEqual([]);
+  });
+
+  it("refuses when the early turn's transcript arrives after a later turn bound", async () => {
+    const { gate, submitted, notes, readBack, advance } = setup();
+    readBack();
+    await advance(100);
+    gate.speechStarted("early", 1_100);
+    await advance(900);
+    gate.speechStarted("late", 2_000);
+    gate.transcription("early", "no wait");
+    gate.transcription("late", "yes");
+    await gate.settled();
+    expect(submitted).toEqual([]);
+    expect(notes.at(-1)).toContain("spoke-too-soon");
+  });
+
+  it("refuses when a second turn starts before the bound turn is transcribed", async () => {
+    const { gate, submitted, notes, readBack, advance } = setup();
+    readBack();
+    await advance(500);
+    gate.speechStarted("yes", 1_500);
+    gate.speechStarted("no", 1_900);
+    gate.transcription("yes", "yes");
+    await gate.settled();
+    expect(submitted).toEqual([]);
+    expect(notes.at(-1)).toContain("second-turn");
+  });
+
+  it("applies a late early-turn transcript only to the proposal it was heard during", async () => {
+    const { gate, submitted, readBack, advance, turn } = setup();
+    readBack();
+    await advance(100);
+    gate.speechStarted("early", 1_100);
+    gate.cancel();
+    readBack();
+    gate.transcription("early", "no wait");
+    expect(gate.open()).toBe(true);
+    await turn("u2", 500, "yes");
     expect(submitted).toEqual([SETTLE]);
   });
 

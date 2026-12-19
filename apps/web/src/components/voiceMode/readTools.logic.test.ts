@@ -325,7 +325,10 @@ describe("the tool host", () => {
   });
 
   it("proposes through the gate when acting, and undoes only when Thomas's own words ask", async () => {
-    let turn: string | undefined = "settle the webhook one";
+    let turn: { id: string; text: string } | undefined = {
+      id: "u1",
+      text: "settle the webhook one",
+    };
     const submitted: VoiceActRequest[] = [];
     const gate = new ReadBackGate<VoiceActRequest>({
       submitConfirmed: async (request) => {
@@ -356,7 +359,11 @@ describe("the tool host", () => {
     expect(submitted).toEqual([]);
     gate.cancel();
     expect(await host.call("cancel_last_action", "")).toEqual({ error: "undo-not-asked" });
-    turn = "Actually, undo that.";
+    turn = { id: "u2", text: "Don't undo that." };
+    expect(await host.call("cancel_last_action", "")).toEqual({ error: "undo-not-asked" });
+    turn = { id: "u3", text: "Actually, undo that, please." };
     expect(await host.call("cancel_last_action", "")).toEqual({ undone: "settle", sent: true });
+    // One turn undoes once.
+    expect(await host.call("cancel_last_action", "")).toEqual({ error: "undo-not-asked" });
   });
 });

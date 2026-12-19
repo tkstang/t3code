@@ -508,7 +508,9 @@ export class VoiceSession {
    * What Thomas said in his latest speech turn, waiting up to `waitMs` for its transcription,
    * which can finish after the model has already answered the turn. Undefined when unknown.
    */
-  async latestUserTurn(waitMs = 2_000): Promise<string | undefined> {
+  async latestUserTurn(
+    waitMs = 2_000,
+  ): Promise<{ readonly id: string; readonly text: string } | undefined> {
     const turn = this.#live?.lastTurn;
     if (turn === undefined) return undefined;
     if (turn.text === undefined) {
@@ -519,7 +521,9 @@ export class VoiceSession {
       ]);
       clearTimeout(timer);
     }
-    return turn.text === "" ? undefined : turn.text;
+    return turn.text === undefined || turn.text === ""
+      ? undefined
+      : { id: turn.id, text: turn.text };
   }
 
   #turnHeard(live: Live, itemId: string, text: string): void {

@@ -24,6 +24,7 @@ import {
   THREAD_MODE_ACTIONS,
   type ProposalContext,
 } from "./proposals.logic";
+import { normalizeSpoken } from "./readback.logic";
 import { MAX_WINDOW_HOURS, SNOOZE_PRESETS } from "./window.logic";
 
 const BASE_INSTRUCTIONS = [
@@ -147,12 +148,36 @@ const FOCUS: RealtimeTool = {
   },
 };
 
-const UNDO_WORDS =
-  /\b(undo|cancel|revert|reverse|take (it|that) back|don'?t send|stop (it|that))\b/iu;
+/** Whole utterances that ask to undo, after an optional "actually", "no" or "wait". */
+const UNDO_PHRASES: ReadonlySet<string> = new Set([
+  "undo",
+  "undo that",
+  "undo it",
+  "undo the last one",
+  "cancel",
+  "cancel that",
+  "cancel it",
+  "take that back",
+  "take it back",
+  "revert that",
+  "revert it",
+  "don t send that",
+  "don t send it",
+  "stop",
+  "stop that",
+]);
+const LEADS = /^(?:(?:actually|no|wait|oh|sorry|oops)\s+)+/u;
 
-/** Whether Thomas's turn asks to undo: the model's reading of it is never enough. */
+/**
+ * Whether Thomas's turn, as a whole, asks to undo ("undo that", "actually, cancel it, please"):
+ * the model's reading of it is never enough, and "don't undo that" isn't one.
+ */
 export function asksToUndo(turn: string | undefined): boolean {
-  return turn !== undefined && UNDO_WORDS.test(turn);
+  if (turn === undefined) return false;
+  const words = normalizeSpoken(turn)
+    .replace(LEADS, "")
+    .replace(/\s+please$/u, "");
+  return UNDO_PHRASES.has(words);
 }
 
 const NO_ARGS = { type: "object", properties: {}, additionalProperties: false };
@@ -216,7 +241,7 @@ export interface ToolHostActing {
   readonly gate: ReadBackGate<VoiceActRequest>;
   readonly undo: () => Promise<UndoResult>;
   /** What Thomas said in his latest turn, once transcribed. */
-  readonly lastUserTurn: () => Promise<string | undefined>;
+  readonly lastUserTurn: () => Promise<{ readonly id: string; readonly text: string } | undefined>;
   readonly launchTarget: ProposalContext["launchTarget"];
   readonly skills: () => readonly string[];
 }
@@ -242,6 +267,7 @@ export function createToolHost(options: ToolHostOptions): VoiceTools & {
   // A single-thread session's thread is always t1.
   let focus = options.thread === undefined ? undefined : handles.handle(options.thread.key);
   const { acting } = options;
+  let undoneTurn: string | undefined;
   const threadMode = options.thread !== undefined;
   const actTools = acting === undefined ? [] : [proposeTool(threadMode), CANCEL];
   const definitions = (): readonly RealtimeTool[] =>
@@ -285,8 +311,12 @@ export function createToolHost(options: ToolHostOptions): VoiceTools & {
         // Undo can't reinterpret a proposal's own turn or race its confirmation.
         const refused = acting.gate.undoRefusal();
         if (refused !== undefined) return { error: refused };
-        // The model's call alone never undoes: Thomas's own latest words must ask for it.
-        if (!asksToUndo(await acting.lastUserTurn())) return { error: "undo-not-asked" };
+        // The model's call alone never undoes: Thomas's own latest words must ask for it, and one
+        // turn undoes once.
+        const turn = await acting.lastUserTurn();
+        if (turn === undefined || turn.id === undoneTurn || !asksToUndo(turn.text))
+          return { error: "undo-not-asked" };
+        undoneTurn = turn.id;
         return acting.undo();
       }
       default:

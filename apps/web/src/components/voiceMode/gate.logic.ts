@@ -1,6 +1,6 @@
 // Custom (tkstang/voice): ported from Switchboard src/core/voice/gate.ts at 782442c. A safety
 // boundary: changes here need a cross-model review. See fork/features/voice.md.
-import { confirms, isAffirmative, isEcho, saysReadBack } from "./readback.logic";
+import { confirms, isEcho, saysReadBack } from "./readback.logic";
 
 /**
  * The confirmation gate: a proposal is queued only after the model has spoken the page's read-back
@@ -30,7 +30,9 @@ export type GateRefusal =
   | "question-changed"
   | "speech-onset-unknown"
   /** Thomas spoke inside the guard, and it wasn't echo of the read-back. */
-  | "spoke-too-soon";
+  | "spoke-too-soon"
+  /** A second turn began before the bound turn was transcribed. */
+  | "second-turn";
 
 /** A proposal as the gate holds it: the exact request, and its page-written read-back. */
 export interface GateProposal<R> {
@@ -101,7 +103,8 @@ export class ReadBackGate<R> {
   /** Read-back failures in a row. */
   #failures = 0;
   /** Turns that started inside the guard: their transcription never counts. */
-  readonly #ignored = new Set<string>();
+  /** Turns that started inside the guard, by the proposal they were heard during. */
+  readonly #ignored = new Map<string, string>();
   /** The confirmed submit still under way. */
   #submitting: Promise<void> | undefined;
 
@@ -269,6 +272,8 @@ export class ReadBackGate<R> {
       return;
     }
     if (open.turn !== undefined) {
+      // Another turn before the bound one is transcribed: Thomas may be taking it back.
+      if (itemId !== open.turn) this.#refuse("second-turn");
       return;
     }
     if (startedAt === undefined || !Number.isFinite(startedAt)) {
@@ -276,8 +281,9 @@ export class ReadBackGate<R> {
       return;
     }
     if (startedAt < open.drainedAt + this.#guardMs) {
-      // Too soon after the read-back to be a reply to it: never confirms.
-      this.#ignored.add(itemId);
+      // Too soon after the read-back to be a reply to it: never confirms, and refuses unless its
+      // words turn out to be echo of the read-back.
+      this.#ignored.set(itemId, open.id);
       return;
     }
     open.turn = itemId;
@@ -286,15 +292,16 @@ export class ReadBackGate<R> {
 
   /** An input turn's completed transcription. */
   transcription(itemId: string, text: string): void {
-    if (this.#ignored.delete(itemId)) {
-      // Inside the guard nothing confirms. An early yes or echo of the read-back is ignored; any
-      // other words refuse, so an early "no" can't be outlived by a later yes.
+    const heardDuring = this.#ignored.get(itemId);
+    if (heardDuring !== undefined) {
+      this.#ignored.delete(itemId);
+      // An early turn never confirms. Unless it is echo of the read-back it refuses the proposal it
+      // was heard during, even when a later turn has bound since: the first reply decides.
       const armed = this.#open;
       if (
         armed !== undefined &&
-        armed.turn === undefined &&
+        armed.id === heardDuring &&
         text.trim() !== "" &&
-        !isAffirmative(text) &&
         !isEcho(text, armed.proposal.readBack)
       ) {
         this.#refuse("spoke-too-soon");
