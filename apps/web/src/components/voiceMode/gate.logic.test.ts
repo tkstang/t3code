@@ -221,6 +221,16 @@ describe("ReadBackGate", () => {
     expect(notes.at(-1)).toContain("expired");
   });
 
+  it("judges the deadline by the late onset when the page has one", () => {
+    const { gate, submitted, notes, readBack } = setup();
+    readBack();
+    // Captured early (inside the window) but arrived late: the late reading decides the deadline.
+    gate.speechStarted("late", 1_000 + CONFIRM_TIMEOUT_MS - 1_000, 1_000 + CONFIRM_TIMEOUT_MS + 50);
+    gate.transcription("late", "yes");
+    expect(submitted).toEqual([]);
+    expect(notes.at(-1)).toContain("expired");
+  });
+
   it("counts VAD's prefix padding against the deadline", () => {
     const { gate, submitted, notes, readBack } = setup();
     readBack();

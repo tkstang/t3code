@@ -43,6 +43,15 @@ function machines(): VoiceMachine[] {
     }));
 }
 
+/** Every environment's sidebar name, disabled and offline ones too. */
+export function allMachineLabels(): { readonly environmentId: string; readonly label: string }[] {
+  const nicknames = useSidebarSpacesStore.getState().environmentNicknames;
+  return appAtomRegistry.get(environmentSummaries.environmentsAtom).map((summary) => ({
+    environmentId: summary.environmentId,
+    label: resolveEnvironmentNickname(nicknames, summary.environmentId, summary.environmentLabel),
+  }));
+}
+
 export const voiceModeReads: VoiceReads = {
   machines,
   items: () => {

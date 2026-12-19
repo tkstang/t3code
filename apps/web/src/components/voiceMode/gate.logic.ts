@@ -1,6 +1,6 @@
 // Custom (tkstang/voice): ported from Switchboard src/core/voice/gate.ts at 782442c. A safety
 // boundary: changes here need a cross-model review. See fork/features/voice.md.
-import { confirms, isEcho, saysReadBack } from "./readback.logic";
+import { confirms, isEarlyEcho, saysReadBack } from "./readback.logic";
 import { SERVER_VAD } from "./realtime.logic";
 
 /**
@@ -276,7 +276,11 @@ export class ReadBackGate<R> {
   }
 
   /** Thomas started speaking (server VAD). */
-  speechStarted(itemId: string, startedAt?: number): void {
+  /**
+   * `startedAt` can only read early (the guard uses it); `latestStartedAt` can only read late (the
+   * deadline uses it, when the page has one).
+   */
+  speechStarted(itemId: string, startedAt?: number, latestStartedAt?: number): void {
     this.#inputTurn = itemId;
     const open = this.#open;
     if (open === undefined) {
@@ -303,7 +307,7 @@ export class ReadBackGate<R> {
     }
     // The deadline holds by the onset too, not only the timer, which a busy page can delay. The
     // reported onset includes VAD's prefix padding, so the speech itself began up to that later.
-    if (startedAt + this.#onsetPaddingMs > open.drainedAt + this.#timeoutMs) {
+    if ((latestStartedAt ?? startedAt) + this.#onsetPaddingMs > open.drainedAt + this.#timeoutMs) {
       this.#refuse("expired");
       return;
     }
@@ -327,7 +331,7 @@ export class ReadBackGate<R> {
       const armed = this.#open;
       if (armed === undefined || armed.id !== heardDuring) return;
       // Only words proven to be echo let it pass: blank words could have been a "no".
-      if (text.trim() === "" || !isEcho(text, armed.proposal.readBack)) {
+      if (!isEarlyEcho(text, armed.proposal.readBack)) {
         this.#refuse("spoke-too-soon");
         return;
       }

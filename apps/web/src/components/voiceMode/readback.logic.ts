@@ -143,3 +143,17 @@ export function isEcho(utterance: string, readBack: string): boolean {
 export function confirms(utterance: string, readBack: string): boolean {
   return isAffirmative(utterance) && !isEcho(utterance, readBack);
 }
+
+const REFUSING = new Set(["no", "not", "nope", "don", "dont", "stop", "wait", "cancel", "hold"]);
+
+/**
+ * Whether an early turn (inside the guard) is the read-back heard back through the speakers, so
+ * it may be ignored: at least three consecutive words of the read-back, not opening with a refusal.
+ * Anything else an early turn says refuses, since a lone "no" also appears in many read-backs.
+ */
+export function isEarlyEcho(utterance: string, readBack: string): boolean {
+  const said = normalizeSpoken(utterance);
+  const words = said.split(" ");
+  if (said === "" || words.length < 3 || REFUSING.has(words[0] ?? "")) return false;
+  return ` ${normalizeSpoken(readBack)} `.includes(` ${said} `);
+}

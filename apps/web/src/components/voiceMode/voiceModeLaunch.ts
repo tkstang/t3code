@@ -7,7 +7,8 @@ import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { resolveProjectDefaultProviderModelSelection } from "../../providerInstances";
 import { readProjects } from "../../state/entities";
 import { readEnvironment, readEnvironmentProviders } from "../../state/environments";
-import type { LaunchTarget } from "./proposals.logic";
+import { machineLeadsClash, type LaunchTarget } from "./proposals.logic";
+import { allMachineLabels } from "./voiceModeReads";
 import type { VoiceMachine } from "./voiceReads.logic";
 
 const fold = (text: string) =>
@@ -45,6 +46,14 @@ export async function resolveLaunchTarget(
   });
   if ("code" in machine) return machine;
   if (!machine.connected) return { code: "not-connected" };
+  // A launch reads back "on <machine> in <project>". Another machine's projects may not be loaded,
+  // so its name alone must not run into this one's lead: the same name, or one name being the
+  // other plus " in …", could let the machine and project trade words.
+  const clash = allMachineLabels().some(
+    ({ environmentId, label }) =>
+      environmentId !== machine.environmentId && machineLeadsClash(machine.label, label),
+  );
+  if (clash) return { code: "destination-ambiguous" };
   const environmentId = machine.environmentId as EnvironmentId;
   const projects = readProjects().filter((project) => project.environmentId === environmentId);
   const project = pick(projects, (entry) => entry.title, projectName, {

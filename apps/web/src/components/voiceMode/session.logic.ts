@@ -132,7 +132,7 @@ export interface VoiceGate {
   readBackDone(responseId: string, completed: boolean, played: boolean): void;
   responseStarted(responseId: string): void;
   transcript(responseId: string, text: string): void;
-  speechStarted(itemId: string, startedAt?: number): void;
+  speechStarted(itemId: string, startedAt?: number, latestStartedAt?: number): void;
   transcription(itemId: string, text: string): void;
   transcriptionFailed(itemId: string): void;
 }
@@ -252,7 +252,8 @@ class Live {
   /** Session-cumulative PCM timeline: only accepted appends advance it. */
   inputMs = 0;
   inputOriginKnown = true;
-  readonly inputSpans: { start: number; end: number; at: number }[] = [];
+  /** `at`: capture time (can only read early); `late`: arrival time (can only read late). */
+  readonly inputSpans: { start: number; end: number; at: number; late: number }[] = [];
   ready = false;
   muted = false;
   startedAt: number | undefined;
@@ -454,6 +455,7 @@ export class VoiceSession {
       // The capture time from the page's audio clock, so a delayed frame can't push an onset
       // past the confirmation guard; arrival time is only a fallback.
       at: Math.min(capturedAt ?? this.#now(), this.#now()) - duration,
+      late: this.#now() - duration,
     });
     live.inputMs += duration;
     this.#send(live, {
@@ -589,7 +591,8 @@ export class VoiceSession {
         live.lastTurn = { id: event.item_id, settled: settled.promise, settle: settled.resolve };
         live.tools.gate?.speechStarted(
           event.item_id,
-          this.#inputOnset(live, event.audio_start_ms ?? undefined),
+          this.#inputOnset(live, event.audio_start_ms ?? undefined, "at"),
+          this.#inputOnset(live, event.audio_start_ms ?? undefined, "late"),
         );
         live.awaitingTurn = false;
         live.userSpeaking = true;
@@ -665,12 +668,12 @@ export class VoiceSession {
   }
 
   /** Map the reported padded offset without adding prefix padding or using event arrival. */
-  #inputOnset(live: Live, offset: number | undefined): number | undefined {
+  #inputOnset(live: Live, offset: number | undefined, clock: "at" | "late"): number | undefined {
     if (!live.inputOriginKnown || offset === undefined || !Number.isFinite(offset) || offset < 0) {
       return undefined;
     }
     const span = live.inputSpans.find((entry) => offset >= entry.start && offset < entry.end);
-    return span === undefined ? undefined : span.at + offset - span.start;
+    return span === undefined ? undefined : span[clock] + offset - span.start;
   }
 
   /**

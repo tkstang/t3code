@@ -505,3 +505,13 @@ function closed(sentence: string): string {
 export function namesASkill(text: string): boolean {
   return /[\p{Sc}/]/u.test(text);
 }
+
+/**
+ * Whether two machines' launch leads ("on <machine> in <project>") could run into each other: the
+ * same spoken name, or one being the other plus " in …".
+ */
+export function machineLeadsClash(mine: string, theirs: string): boolean {
+  const a = normalizeSpoken(field("machine", mine));
+  const b = normalizeSpoken(field("machine", theirs));
+  return a === b || b.startsWith(`${a} in `) || a.startsWith(`${b} in `);
+}

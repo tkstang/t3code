@@ -2,7 +2,12 @@ import { ProviderInstanceId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { HandleTable } from "./handles.logic";
-import { buildProposal, type LaunchTarget, type ProposalContext } from "./proposals.logic";
+import {
+  buildProposal,
+  machineLeadsClash,
+  type LaunchTarget,
+  type ProposalContext,
+} from "./proposals.logic";
 import type { VoiceReads, VoiceThreadItem, VoiceThreadState } from "./voiceReads.logic";
 
 const ITEM: VoiceThreadItem = {
@@ -502,5 +507,12 @@ describe("propose_action", () => {
         ctx,
       ),
     ).toBe("destination-ambiguous");
+  });
+
+  it("treats machine names as clashing when one could run into the other's lead", () => {
+    expect(machineLeadsClash("Studio", "Studio in QA")).toBe(true);
+    expect(machineLeadsClash("Studio in QA", "studio")).toBe(true);
+    expect(machineLeadsClash("Studio", "studio")).toBe(true);
+    expect(machineLeadsClash("Studio", "Studio Mini")).toBe(false);
   });
 });

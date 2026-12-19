@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  isEarlyEcho,
   AFFIRMATIVES,
   confirms,
   isAffirmative,
@@ -107,5 +108,13 @@ describe("confirmation words", () => {
   it("says a leading zero digit by digit, so 001 and 1 differ", () => {
     expect(normalizeSpoken("Build 001")).toBe("build zero zero one");
     expect(normalizeSpoken("Build 1")).toBe("build one");
+  });
+
+  it("ignores an early turn only as a run of three read-back words that doesn't open with a refusal", () => {
+    const readBack = "Reply to Retry webhooks, on Studio: 'No changes needed'. Okay to proceed?";
+    expect(isEarlyEcho("okay to proceed", readBack)).toBe(true);
+    expect(isEarlyEcho("no", readBack)).toBe(false);
+    expect(isEarlyEcho("no changes needed", readBack)).toBe(false);
+    expect(isEarlyEcho("to proceed", readBack)).toBe(false);
   });
 });
