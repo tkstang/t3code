@@ -56,6 +56,7 @@ const TARGET: LaunchTarget = {
     model: "claude-opus-5-5",
   },
   provider: "Claude Proxy",
+  driver: "claudeAgent",
   runtimeMode: "full-access",
 };
 
@@ -363,5 +364,40 @@ describe("propose_action", () => {
     expect(
       await readBack({ action: "settle", thread: "t1" }, context({ items: [literal, other] })),
     ).toBe("Settle Retry webhook deliveries in API in Operations, on Studio. Okay to proceed?");
+  });
+
+  it("runs skills only on providers that run /name, and never one that could be heard as another", async () => {
+    const pi = { ...context(), launchTarget: async () => ({ ...TARGET, driver: "pi" }) };
+    expect(
+      await readBack(
+        { action: "run-skill", machine: "dev", project: "stoa", skill: "debrief" },
+        pi,
+      ),
+    ).toBe("skill-runs-unsupported-provider");
+    const both = { ...context(), skills: ["review", "review-with-fix"] };
+    expect(
+      await readBack(
+        { action: "run-skill", machine: "dev", project: "stoa", skill: "review-with-fix" },
+        both,
+      ),
+    ).toBe("skill-ambiguous");
+    expect(
+      await readBack(
+        { action: "run-skill", machine: "dev", project: "stoa", skill: "review", arguments: "fix" },
+        both,
+      ),
+    ).toBe("skill-ambiguous");
+    expect(
+      await readBack(
+        {
+          action: "run-skill",
+          machine: "dev",
+          project: "stoa",
+          skill: "review",
+          arguments: "the API",
+        },
+        both,
+      ),
+    ).toContain("running the skill review, with: 'the API'");
   });
 });

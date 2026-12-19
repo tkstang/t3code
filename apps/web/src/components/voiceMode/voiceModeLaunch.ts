@@ -79,6 +79,7 @@ export async function resolveLaunchTarget(
     provider:
       providers.find((entry) => entry.instanceId === selection.instanceId)?.displayName ??
       selection.instanceId,
+    driver: providers.find((entry) => entry.instanceId === selection.instanceId)?.driver ?? "",
     runtimeMode: resolved.defaultRuntimeMode,
   };
 }

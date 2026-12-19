@@ -60,6 +60,8 @@ export interface LaunchTarget {
   readonly modelSelection: ModelSelection;
   /** The provider instance's name, spoken so two instances of one model can't be confused. */
   readonly provider: string;
+  /** The provider's driver kind: only some run `/name` as a skill. */
+  readonly driver: string;
   readonly runtimeMode: RuntimeMode;
 }
 
@@ -330,15 +332,28 @@ async function launchProposal(
     const skill = skillPrompt(args, context.skills);
     if ("code" in skill) return { ok: false, code: skill.code };
     prompt = skill.prompt;
-    told =
-      skill.arguments === ""
-        ? `running the skill ${skill.name}.`
-        : `running the skill ${skill.name}, with: ${quoted(skill.arguments)}`;
+    told = skillWords(skill.name, skill.arguments);
+    // Spoken, a hyphenated name and a name with arguments can sound the same ("review-with-fix",
+    // "review, with: 'fix'"): refuse when another allowed skill could be heard in these words.
+    const said = normalizeSpoken(told);
+    const heardAs = context.skills.some((other) => {
+      if (other === skill.name) return false;
+      const plain = normalizeSpoken(skillWords(other, ""));
+      return (
+        said === plain || said.startsWith(`${normalizeSpoken(`running the skill ${other}`)} with `)
+      );
+    });
+    if (heardAs) return { ok: false, code: "skill-ambiguous" };
   }
   const refused = textRefusal(prompt, VOICE_TEXT_MAX);
   if (refused !== undefined) return refused;
   const target = await context.launchTarget(args.machine, args.project);
   if ("code" in target) return { ok: false, code: target.code };
+  // A skill run's read-back says the skill runs, so only providers that run `/name` natively
+  // take one (Pi wants `/skill:name`; Codex passes `/name` through as text).
+  if (action === "run-skill" && !SLASH_SKILL_DRIVERS.has(target.driver)) {
+    return { ok: false, code: "skill-runs-unsupported-provider" };
+  }
   const model = field("title", target.modelSelection.model);
   const runtimeMode = field("title", target.runtimeMode);
   return {
@@ -365,6 +380,15 @@ async function launchProposal(
       },
     },
   };
+}
+
+/** Drivers whose agents run a leading `/name` as that skill. */
+const SLASH_SKILL_DRIVERS: ReadonlySet<string> = new Set(["claudeAgent", "cursor"]);
+
+function skillWords(name: string, args: string): string {
+  return args === ""
+    ? `running the skill ${name}.`
+    : `running the skill ${name}, with: ${quoted(args)}`;
 }
 
 /** A skill run: an allowlisted skill, launched as a thread whose prompt starts `/<skill>`. */
