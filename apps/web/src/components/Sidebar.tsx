@@ -296,9 +296,12 @@ import {
   useSpaceGroupChoices,
 } from "./sidebar/spaces/useSpaceNarrowing";
 import {
+  appendEverySpaceRows,
   resolveEnvironmentNickname,
   resolveHeldSelection,
+  resolveSpaceMemberships,
   resolveSpaceVisitor,
+  type SpaceRow,
 } from "./sidebar/spaces/sidebarSpaces.logic";
 import { useSidebarSpacesStore } from "./sidebar/spaces/sidebarSpacesStore";
 // custom: a second sidebar for one Space in its own window (tkstang/space-window)
@@ -332,6 +335,7 @@ import {
 } from "./sidebar/SidebarProjectFolderHeader";
 import {
   SidebarDragBoundary,
+  SidebarElsewhereMarker,
   SidebarSectionHeader,
   SidebarSectionPlaceholder,
   SidebarSpaceVisitorMarker,
@@ -438,6 +442,17 @@ function SidebarSortableContext({
 
 const EMPTY_PROVIDER_ENTRIES: ReadonlyMap<string, SidebarProviderEntry> = new Map();
 const EMPTY_THREADS: readonly EnvironmentThreadShell[] = [];
+const EMPTY_KEYS: ReadonlySet<string> = new Set();
+
+/** Custom (tkstang/every-space): which sections list rows from every Space, and how. */
+interface EverySpaceRows {
+  readonly needsInput: boolean;
+  readonly working: boolean;
+  /** Rows the filters leave out, which stay out in every Space. */
+  readonly filteredKeys: ReadonlySet<string>;
+  /** Each Space's membership, in Space order, to group the rows from other Spaces. */
+  readonly memberships: ReadonlyArray<(row: SpaceRow) => boolean>;
+}
 const EMPTY_DRAFT_IDS: readonly DraftId[] = [];
 
 const REVEAL_ROW_CLASS_NAME =
@@ -609,6 +624,8 @@ function useSidebarThreads(input: {
   readonly filtersGroups: boolean;
   /** Custom (tkstang/space-visitor): the open thread the held Space leaves out, listed alone. */
   readonly spaceVisitorThread: EnvironmentThreadShell | undefined;
+  /** Custom (tkstang/every-space): sections that also list rows from other Spaces. */
+  readonly everySpaceRows: EverySpaceRows | null;
   readonly acrossProjects: boolean;
   readonly delegatedUnderParent: ReadonlySet<string>;
   readonly routeRowThreadKey: string | null;
@@ -679,7 +696,7 @@ function useSidebarThreads(input: {
       : THREAD_LIST_SETTLED_INITIAL_COUNT;
 
   // custom: hidden rows leave after partitioning, so observation and counts see them (tkstang/spaces-poc)
-  const partition = hideSidebarInboxRows(
+  const scopedPartition = hideSidebarInboxRows(
     partitionSidebarThreads({
       threads,
       scopedProjectKeys,
@@ -701,6 +718,58 @@ function useSidebarThreads(input: {
     delegatedUnderParent,
     clockKey: `${snoozeWakeClock}:${inboxReturnsVersion}`,
   });
+  // custom: rows waiting or working in other Spaces list after the held Space's (tkstang/every-space)
+  const across = input.everySpaceRows;
+  const shownKeys =
+    across === null
+      ? null
+      : new Set(
+          [
+            ...scopedPartition.searchableThreads,
+            ...(input.spaceVisitorThread ? [input.spaceVisitorThread] : []),
+          ].map(threadShellKey),
+        );
+  const widen = (
+    enabled: boolean,
+    listed: readonly EnvironmentThreadShell[],
+    every: readonly EnvironmentThreadShell[],
+  ) =>
+    across === null || shownKeys === null || !enabled
+      ? { rows: listed, elsewhereKeys: EMPTY_KEYS }
+      : appendEverySpaceRows({
+          listed,
+          everySpace: every,
+          shownKeys,
+          filteredKeys: across.filteredKeys,
+          keyOf: threadShellKey,
+          memberships: across.memberships,
+        });
+  const needsInputAcross = widen(
+    needsInputEnabled && across?.needsInput === true,
+    scopedPartition.needsInputThreads,
+    everySpace.needsInputThreads,
+  );
+  const workingAcross = widen(
+    workingShelfEnabled && across?.working === true,
+    scopedPartition.workingThreads,
+    everySpace.workingThreads,
+  );
+  const elsewhereCount = needsInputAcross.elsewhereKeys.size + workingAcross.elsewhereKeys.size;
+  const partition = {
+    ...scopedPartition,
+    needsInputThreads: needsInputAcross.rows,
+    workingThreads: workingAcross.rows,
+    // A row from another Space never takes a place or a pin in this one.
+    draggableThreadKeys:
+      elsewhereCount === 0
+        ? scopedPartition.draggableThreadKeys
+        : new Set(
+            [...scopedPartition.draggableThreadKeys].filter(
+              (key) =>
+                !needsInputAcross.elsewhereKeys.has(key) && !workingAcross.elsewhereKeys.has(key),
+            ),
+          ),
+  };
 
   const {
     needsInputThreads,
@@ -833,6 +902,8 @@ function useSidebarThreads(input: {
     needsInputExpanded,
     toggleNeedsInput: () => setNeedsInputExpanded((value) => !value),
     visibleNeedsInputThreads,
+    needsInputElsewhereKeys: needsInputAcross.elsewhereKeys,
+    workingElsewhereKeys: workingAcross.elsewhereKeys,
     projectFolders,
     toggleProjectFolder: (group: SidebarProjectSnapshot) => {
       const keys = sidebarFolderExpansionKeys(group);
@@ -1732,9 +1803,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     projectNamesOf: sidebarProjectNamesOf(projectGroups, projects),
   });
   const inboxHiding = sidebarFilters.hiding;
+  const needsInputEverySpace = useSidebarSpacesStore((state) => state.needsInputEverySpace);
+  const workingEverySpace = useSidebarSpacesStore((state) => state.workingEverySpace);
+  const sidebarSpaces = useSidebarSpacesStore((state) => state.spaces);
+  const everySpaceRows: EverySpaceRows | null =
+    (needsInputEverySpace || workingEverySpace) && !isSearchingThreads
+      ? {
+          needsInput: needsInputEverySpace,
+          working: workingEverySpace,
+          filteredKeys: sidebarFilters.filteredInSpace,
+          memberships: resolveSpaceMemberships(sidebarSpaces, scopeGroups),
+        }
+      : null;
   const {
     needsInputThreads,
     visibleNeedsInputThreads,
+    needsInputElsewhereKeys,
+    workingElsewhereKeys,
     needsInputExpanded,
     toggleNeedsInput,
     pinnedThreads,
@@ -1788,6 +1873,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     filtersGroups: spaceReveal.filtersGroups,
     acrossProjects: spaceReveal.acrossProjects,
     spaceVisitorThread,
+    everySpaceRows,
     delegatedUnderParent,
     routeRowThreadKey,
     departingThreadKey,
@@ -2831,6 +2917,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           },
         ];
       });
+    // custom: rows from other Spaces follow the held Space's, under their own label (tkstang/every-space)
+    const rowsWithElsewhere = (
+      list: readonly EnvironmentThreadShell[],
+      section: "needsInput" | "working",
+      elsewhereKeys: ReadonlySet<string>,
+      marker: "needs-input-elsewhere" | "working-elsewhere",
+    ): SidebarListItem[] => {
+      const at = list.findIndex((thread) => elsewhereKeys.has(threadShellKey(thread)));
+      if (at < 0) return rowsOf(list, section);
+      return [
+        ...rowsOf(list.slice(0, at), section),
+        { kind: "marker", marker },
+        ...rowsOf(list.slice(at), section),
+      ];
+    };
     // Boring mode keeps a pinned open project or one the user filtered to, so it can start a thread.
     if (
       !hasProjectFolders &&
@@ -2850,7 +2951,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     // Needs Input opens the list, above Pinned, whenever a thread waits on the user.
     if (needsInputThreads.length > 0) {
       items.push({ kind: "marker", marker: "needs-input-header" });
-      items.push(...rowsOf(visibleNeedsInputThreads, "needsInput"));
+      items.push(
+        ...rowsWithElsewhere(
+          visibleNeedsInputThreads,
+          "needsInput",
+          needsInputElsewhereKeys,
+          "needs-input-elsewhere",
+        ),
+      );
     }
     // custom: the open thread the Space leaves out, ungrouped, between Needs Input and Pinned.
     // It takes no drops; the drop logic counts it with Needs Input (tkstang/space-visitor).
@@ -2867,7 +2975,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     items.push(...activeRows);
     if (workingThreads.length > 0) {
       items.push({ kind: "marker", marker: "working-header" });
-      items.push(...rowsOf(visibleWorkingThreads, "working"));
+      items.push(
+        ...rowsWithElsewhere(
+          visibleWorkingThreads,
+          "working",
+          workingElsewhereKeys,
+          "working-elsewhere",
+        ),
+      );
     }
     if (snoozedThreads.length > 0) {
       items.push({ kind: "marker", marker: "snoozed-header" });
@@ -4818,6 +4933,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 expanded: needsInputExpanded,
                                 onToggle: toggleNeedsInput,
                               }}
+                            />,
+                          );
+                          break;
+                        case "needs-input-elsewhere":
+                        case "working-elsewhere":
+                          items.push(
+                            <SidebarElsewhereMarker
+                              key={item.marker}
+                              marker={item.marker}
+                              label={gt`Other Spaces`}
                             />,
                           );
                           break;

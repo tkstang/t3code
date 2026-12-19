@@ -58,13 +58,12 @@ export function useSidebarInboxThreads(input: {
   const identity = (row: SidebarFilterThread) => row;
   // What the filters alone leave out of every Space, for the status strip and the Space badges.
   const filteredKeys = resolveSpacelessFilteredKeys(rows, toggles);
-  const filtered = input.isSearching
-    ? new Set<string>()
-    : resolveHiddenInboxKeys(rows, {
-        options,
-        routeThreadKey: input.routeThreadKey,
-        describe: identity,
-      });
+  const filteredInSpace = resolveHiddenInboxKeys(rows, {
+    options,
+    routeThreadKey: input.routeThreadKey,
+    describe: identity,
+  });
+  const filtered = input.isSearching ? new Set<string>() : filteredInSpace;
   const { includes } = input.spaceReveal;
   // Rows a held Space leaves out, the open thread included: it lists on its own, outside folders.
   const outsideSpace = new Set(
@@ -80,6 +79,8 @@ export function useSidebarInboxThreads(input: {
   const foldersFiltered = !options.automationsOnly && !showHiddenProjects;
   const result = {
     filteredKeys,
+    /** What the filters leave out of the held Space, search aside: rows from other Spaces too. */
+    filteredInSpace,
     automationsOnly: options.automationsOnly,
     automationKeys: new Set(rows.filter((row) => row.automation).map((row) => row.key)),
     /** Hidden rows that list anyway, dimmed. */

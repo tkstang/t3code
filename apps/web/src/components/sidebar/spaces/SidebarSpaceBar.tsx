@@ -52,7 +52,7 @@ import {
   spaceOrder,
   stepSpace,
 } from "./sidebarSpaces.logic";
-import { useSidebarSpacesStore } from "./sidebarSpacesStore";
+import { type SidebarFilterKey, useSidebarSpacesStore } from "./sidebarSpacesStore";
 import { resolveSpaceNarrowing } from "./spaceNarrowing.logic";
 import { useSpaceSwitchGestures } from "./useSpaceSwitchGestures";
 
@@ -231,12 +231,13 @@ export function SidebarSpaceBar(props: {
     if (action === "left" || action === "right") store.moveSpace(id, action === "left" ? -1 : 1);
   };
 
-  const filtersOn = store.showHiddenProjects || store.showHiddenThreads || store.showAutomations;
-  const filterSwitch = (
-    filter: "showHiddenProjects" | "showHiddenThreads" | "showAutomations",
-    label: string,
-    count: number,
-  ) => (
+  const filtersOn =
+    store.showHiddenProjects ||
+    store.showHiddenThreads ||
+    store.showAutomations ||
+    store.needsInputEverySpace ||
+    store.workingEverySpace;
+  const filterSwitch = (filter: SidebarFilterKey, label: string, count?: number) => (
     <MenuCheckboxItem
       variant="switch"
       checked={store[filter]}
@@ -244,7 +245,9 @@ export function SidebarSpaceBar(props: {
     >
       <span className="flex items-center gap-2">
         {label}
-        <span className="text-xs text-muted-foreground tabular-nums">{count}</span>
+        {count === undefined ? null : (
+          <span className="text-xs text-muted-foreground tabular-nums">{count}</span>
+        )}
       </span>
     </MenuCheckboxItem>
   );
@@ -339,7 +342,7 @@ export function SidebarSpaceBar(props: {
           render={
             <button
               type="button"
-              aria-label={filtersOn ? `Filters, some hidden rows shown` : `Filters`}
+              aria-label={filtersOn ? `Filters, some on` : `Filters`}
               data-custom="sidebar-filters-button"
               className={cn(
                 "relative grid size-5 shrink-0 cursor-pointer place-items-center rounded-sm hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
@@ -365,6 +368,13 @@ export function SidebarSpaceBar(props: {
             {filterSwitch("showHiddenProjects", `Show hidden projects`, props.hiddenProjectCount)}
             {filterSwitch("showHiddenThreads", `Show hidden threads`, props.hiddenThreadCount)}
             {filterSwitch("showAutomations", `Show automations`, props.automationCount)}
+          </MenuGroup>
+          <MenuSeparator />
+          {/* custom: rows from other Spaces join the held one (tkstang/every-space) */}
+          <MenuGroup>
+            <MenuGroupLabel>{`Every Space`}</MenuGroupLabel>
+            {filterSwitch("needsInputEverySpace", `Needs input from all Spaces`)}
+            {filterSwitch("workingEverySpace", `Working from all Spaces`)}
           </MenuGroup>
           <MenuSeparator />
           <MenuItem

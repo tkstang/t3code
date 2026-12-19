@@ -244,7 +244,10 @@ export type SidebarListMarker =
   | "snoozed-header"
   | "settled-header"
   // Custom (tkstang/space-visitor): opens the held Space's out-of-Space open thread.
-  | "space-visitor";
+  | "space-visitor"
+  // Custom (tkstang/every-space): opens the rows from other Spaces in Needs Input or Working.
+  | "needs-input-elsewhere"
+  | "working-elsewhere";
 
 export function sidebarMarkerId(marker: SidebarListMarker): string {
   return `${SIDEBAR_MARKER_PREFIX}${marker}`;
@@ -351,7 +354,10 @@ export function resolveSidebarDropTarget(
   // the dragged block can land above the heading, where the moved list no longer opens with it.
   if (
     over.kind === "marker" &&
-    (over.marker === "needs-input-header" || over.marker === "space-visitor")
+    (over.marker === "needs-input-header" ||
+      over.marker === "space-visitor" ||
+      over.marker === "needs-input-elsewhere" ||
+      over.marker === "working-elsewhere")
   )
     return null;
   const first = firstSidebarSection(items);

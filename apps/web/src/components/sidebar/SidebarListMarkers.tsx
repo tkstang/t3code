@@ -76,6 +76,28 @@ export function SidebarSectionPlaceholder(props: {
   );
 }
 
+/** Custom (tkstang/every-space): labels the rows another Space lists in Needs Input or Working. */
+export function SidebarElsewhereMarker(props: {
+  marker: "needs-input-elsewhere" | "working-elsewhere";
+  label: string;
+}) {
+  return (
+    <SortableSidebarMarker
+      marker={props.marker}
+      data-testid={`sidebar-${props.marker}`}
+      className="pointer-events-none mx-0.5"
+    >
+      <div
+        data-custom="sidebar-every-space"
+        className="flex items-center gap-2 px-2 pt-1.5 pb-0.5 text-2xs text-sidebar-muted-foreground"
+      >
+        <span className="shrink-0">{props.label}</span>
+        <span aria-hidden className="h-px flex-1 bg-sidebar-border" />
+      </div>
+    </SortableSidebarMarker>
+  );
+}
+
 /**
  * Custom (tkstang/space-visitor): the gap above the open thread a held Space leaves out. While
  * Needs Input lists, it draws the hairline that closes that section, so the row sits below it.

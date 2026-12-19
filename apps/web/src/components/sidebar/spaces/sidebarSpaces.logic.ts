@@ -57,6 +57,9 @@ export interface SidebarSpacesState {
   readonly showHiddenThreads: boolean;
   readonly showHiddenProjects: boolean;
   readonly showAutomations: boolean;
+  /** Filters: list rows waiting on the user, or working, from every Space in the held one. */
+  readonly needsInputEverySpace: boolean;
+  readonly workingEverySpace: boolean;
   /** The built-in Automations pill at the end of the Space bar. */
   readonly automationsSpaceEnabled: boolean;
   /** Sidebar-only environment names, by environment id. Pickers and settings keep the real name. */
@@ -73,6 +76,8 @@ export const DEFAULT_SIDEBAR_SPACES_STATE: SidebarSpacesState = {
   showHiddenThreads: false,
   showHiddenProjects: false,
   showAutomations: false,
+  needsInputEverySpace: false,
+  workingEverySpace: false,
   automationsSpaceEnabled: true,
   environmentNicknames: {},
 };
@@ -132,6 +137,8 @@ export function sanitizeSidebarSpacesState(value: unknown): SidebarSpacesState {
       typeof raw.showAutomations === "boolean"
         ? raw.showAutomations
         : raw.automationFilter === "show",
+    needsInputEverySpace: raw.needsInputEverySpace === true,
+    workingEverySpace: raw.workingEverySpace === true,
     automationsSpaceEnabled: raw.automationsSpaceEnabled !== false,
     environmentNicknames: sanitizeEnvironmentNicknames(raw.environmentNicknames),
   };
@@ -618,6 +625,67 @@ export function resolveSpaceRowMembership(input: {
   // The sidebar reads a scope with no loaded project, like an empty Space, as no projects.
   const projects = projectKeys.length === 0 ? null : new Set(projectKeys);
   return spaceMembership(input.space, input.spaces, projects).includes;
+}
+
+/** Each Space's row membership, in Space order, from the project groups that have loaded. */
+export function resolveSpaceMemberships(
+  spaces: readonly SidebarSpace[],
+  groups: ReadonlyArray<{
+    readonly projectKey: string;
+    readonly memberProjectRefs: ReadonlyArray<{
+      readonly environmentId: string;
+      readonly projectId: string;
+    }>;
+  }>,
+): ReadonlyArray<(row: SpaceRow) => boolean> {
+  const pickableKeys = groups.map((group) => group.projectKey);
+  const members = new Map(
+    groups.map((group) => [
+      group.projectKey,
+      group.memberProjectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`),
+    ]),
+  );
+  return spaces.map((space) =>
+    resolveSpaceRowMembership({
+      space,
+      spaces,
+      pickableKeys,
+      memberProjectKeys: (key) => members.get(key) ?? [],
+    }),
+  );
+}
+
+/**
+ * A section's rows in the held Space, then the rows it leaves out that list in the same section in
+ * another Space: grouped by the first Space that lists them, in Space order (rows in no Space
+ * last), each group newest send first as `everySpace` lists them.
+ */
+export function appendEverySpaceRows<T extends SpaceRow>(input: {
+  /** The section as the held Space lists it. */
+  readonly listed: readonly T[];
+  /** The same section across every Space, newest send first. */
+  readonly everySpace: readonly T[];
+  /** Every row the held Space lists, in any section, which must not list twice. */
+  readonly shownKeys: ReadonlySet<string>;
+  /** Rows the filters take out of every Space. */
+  readonly filteredKeys: ReadonlySet<string>;
+  readonly keyOf: (row: T) => string;
+  /** Each Space's membership, in Space order. */
+  readonly memberships: ReadonlyArray<(row: SpaceRow) => boolean>;
+}): { readonly rows: readonly T[]; readonly elsewhereKeys: ReadonlySet<string> } {
+  const elsewhere = input.everySpace.filter((row) => {
+    const key = input.keyOf(row);
+    return !input.shownKeys.has(key) && !input.filteredKeys.has(key);
+  });
+  if (elsewhere.length === 0) return { rows: input.listed, elsewhereKeys: new Set() };
+  const rank = (row: T) => {
+    const index = input.memberships.findIndex((includes) => includes(row));
+    return index < 0 ? input.memberships.length : index;
+  };
+  const ranked = elsewhere.map((row, at) => ({ row, at, rank: rank(row) }));
+  ranked.sort((a, b) => a.rank - b.rank || a.at - b.at);
+  const rows = ranked.map((entry) => entry.row);
+  return { rows: [...input.listed, ...rows], elsewhereKeys: new Set(rows.map(input.keyOf)) };
 }
 
 /** A rule's compiled pattern. An invalid pattern is inert and reports why; an empty one is inert. */
