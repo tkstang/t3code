@@ -154,21 +154,47 @@ async function threadProposal(
   if (title === undefined) return { ok: false, code: "target-ambiguous" };
   const machine = field("machine", item.machine);
   const selectedKey = item.key;
-  const proposal = (request: VoiceActRequest, readBack: string, extra = {}): ProposalResult => ({
-    ok: true,
-    proposal: { action, request, readBack: closed(readBack), selectedKey, ...extra },
-  });
+  // Every thread read-back leads with its target, "<verb> <title>, on <machine>", then what it
+  // does. If its words could also start with another thread's lead, the content and the title
+  // could trade words ("'Red' on Blue on Deploy"), so it is refused.
+  const others = context.reads.items().filter((other) => other.key !== item.key);
+  const head = (verb: string) => `${verb} ${title}, on ${machine}`;
+  const heardAsAnother = (verb: string, readBack: string) => {
+    const said = normalizeSpoken(readBack);
+    return others.some((other) =>
+      [label(other), qualified(other)].some((name) => {
+        if (name === undefined) return false;
+        const lead = normalizeSpoken(`${verb} ${name}, on ${field("machine", other.machine)}`);
+        return said === lead || said.startsWith(`${lead} `);
+      }),
+    );
+  };
+  const proposal = (verb: string, request: VoiceActRequest, readBack: string): ProposalResult =>
+    heardAsAnother(verb, closed(readBack))
+      ? { ok: false, code: "target-ambiguous" }
+      : { ok: true, proposal: { action, request, readBack: closed(readBack), selectedKey } };
   switch (action) {
     case "answer":
-      return answerProposal(args.answers, { target, title, machine, selectedKey }, context);
+      return answerProposal(
+        args.answers,
+        {
+          target,
+          head: head("Answer"),
+          selectedKey,
+          heardAsAnother: (r) => heardAsAnother("Answer", r),
+        },
+        context,
+      );
     case "reply":
     case "steer": {
       if (typeof args.text !== "string") return { ok: false, code: "input-invalid" };
       const refused = textRefusal(args.text, VOICE_TEXT_MAX);
       if (refused !== undefined) return refused;
+      const verb = action === "reply" ? "Reply to" : "Steer";
       return proposal(
+        verb,
         { kind: action, target, text: args.text },
-        `${action === "reply" ? "Reply to" : "Steer"} ${title}, on ${machine}: ${quoted(args.text)}`,
+        `${head(verb)}: ${quoted(args.text)}`,
       );
     }
     case "snooze": {
@@ -177,8 +203,9 @@ async function threadProposal(
         return { ok: false, code: "input-invalid" };
       }
       return proposal(
+        "Snooze",
         { kind: "snooze", target, preset: preset as SnoozePreset },
-        `Snooze ${title} ${SNOOZE_WORDS[preset as SnoozePreset]}, on ${machine}.`,
+        `${head("Snooze")}, ${SNOOZE_WORDS[preset as SnoozePreset]}.`,
       );
     }
     case "unsnooze":
@@ -186,7 +213,11 @@ async function threadProposal(
     case "unsettle":
     case "mark-read":
     case "mark-unread":
-      return proposal({ kind: action, target }, `${STATE_VERBS[action](title)}, on ${machine}.`);
+      return proposal(
+        STATE_VERBS[action],
+        { kind: action, target },
+        `${head(STATE_VERBS[action])}.`,
+      );
     default:
       return { ok: false, code: "input-invalid" };
   }
@@ -201,25 +232,23 @@ const SNOOZE_WORDS: Readonly<Record<SnoozePreset, string>> = {
 };
 
 const STATE_VERBS: Readonly<
-  Record<
-    "unsnooze" | "settle" | "unsettle" | "mark-read" | "mark-unread",
-    (title: string) => string
-  >
+  Record<"unsnooze" | "settle" | "unsettle" | "mark-read" | "mark-unread", string>
 > = {
-  unsnooze: (title) => `Unsnooze ${title}`,
-  settle: (title) => `Settle ${title}`,
-  unsettle: (title) => `Unsettle ${title}`,
-  "mark-read": (title) => `Mark ${title} as read`,
-  "mark-unread": (title) => `Mark ${title} as unread`,
+  unsnooze: "Unsnooze",
+  settle: "Settle",
+  unsettle: "Unsettle",
+  "mark-read": "Mark as read",
+  "mark-unread": "Mark as unread",
 };
 
 async function answerProposal(
   input: unknown,
   thread: {
     readonly target: { readonly environmentId: string; readonly threadId: string };
-    readonly title: string;
-    readonly machine: string;
+    /** "Answer <title>, on <machine>". */
+    readonly head: string;
     readonly selectedKey: string;
+    readonly heardAsAnother: (readBack: string) => boolean;
   },
   context: ProposalContext,
 ): Promise<ProposalResult> {
@@ -267,6 +296,8 @@ async function answerProposal(
             .join(", and "),
     )
     .join(", then ");
+  const readBack = closed(`${thread.head}: ${chosen}.`);
+  if (thread.heardAsAnother(readBack)) return { ok: false, code: "target-ambiguous" };
   const { requestId } = pending;
   const signature = questionSignature(state);
   if (signature === undefined) return { ok: false, code: "question-not-resumable" };
@@ -281,7 +312,7 @@ async function answerProposal(
         signature,
         answers: built.value.values,
       },
-      readBack: closed(`Answer ${chosen} on ${thread.title}, on ${thread.machine}.`),
+      readBack,
       selectedKey: thread.selectedKey,
       // The same request, with the same questions and choices, must still be pending.
       stillValid: async () => {

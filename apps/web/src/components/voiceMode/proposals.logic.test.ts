@@ -95,10 +95,10 @@ describe("propose_action", () => {
       "Reply to Retry webhook deliveries, on Studio: 'Use exponential backoff'. Okay to proceed?",
     );
     expect(await readBack({ action: "snooze", thread: "t1", preset: "tomorrow-morning" })).toBe(
-      "Snooze Retry webhook deliveries until tomorrow morning, on Studio. Okay to proceed?",
+      "Snooze Retry webhook deliveries, on Studio, until tomorrow morning. Okay to proceed?",
     );
     expect(await readBack({ action: "mark-read", thread: "t1" })).toBe(
-      "Mark Retry webhook deliveries as read, on Studio. Okay to proceed?",
+      "Mark as read Retry webhook deliveries, on Studio. Okay to proceed?",
     );
     expect(await readBack({ action: "settle", thread: "t9" })).toBe("thread-not-found");
     expect(await readBack({ action: "reply", thread: "t1", text: "token=abc123secret" })).toBe(
@@ -120,7 +120,7 @@ describe("propose_action", () => {
       proposal: {
         request: { kind: "answer", requestId: "req-1", answers: { backoff: "exp" } },
         readBack:
-          "Answer option 1, 'Exponential' on Retry webhook deliveries, on Studio. Okay to proceed?",
+          "Answer Retry webhook deliveries, on Studio: option 1, 'Exponential'. Okay to proceed?",
       },
     });
     expect(
@@ -434,10 +434,10 @@ describe("propose_action", () => {
         context({ state: () => colours(labels) }),
       );
     expect(await pick([1, 2])).toBe(
-      "Answer option 1, 'Red', and option 2, 'Blue' on Retry webhook deliveries, on Studio. Okay to proceed?",
+      "Answer Retry webhook deliveries, on Studio: option 1, 'Red', and option 2, 'Blue'. Okay to proceed?",
     );
     expect(await pick([3])).toBe(
-      "Answer option 3, 'Red, Blue' on Retry webhook deliveries, on Studio. Okay to proceed?",
+      "Answer Retry webhook deliveries, on Studio: option 3, 'Red, Blue'. Okay to proceed?",
     );
     expect(await pick([1], ["Red and option 2 Blue", "Blue"])).toBe("options-ambiguous");
     // "twenty" then "One Red" would sound like option twenty-one.
@@ -452,5 +452,36 @@ describe("propose_action", () => {
         context(),
       ),
     ).toBe("text-sounds-like-an-option");
+  });
+
+  it("refuses a read-back whose words could start with another thread's lead", async () => {
+    const blue = { ...ITEM, title: "Blue" };
+    const blueOnDeploy = {
+      ...ITEM,
+      key: "studio:other",
+      threadId: "other",
+      title: "Blue on Deploy",
+    };
+    // "Reply to Blue, on Studio: 'x'" can't start like "Reply to Blue on Deploy, on Studio".
+    expect(
+      await readBack(
+        { action: "reply", thread: "t1", text: "Ship it" },
+        context({ items: [blue, blueOnDeploy] }),
+      ),
+    ).toContain("Reply to Blue, on Studio");
+    const deploy = { ...ITEM, title: "Deploy" };
+    const deployOnStudioNow = {
+      ...ITEM,
+      key: "studio:other",
+      threadId: "other",
+      title: "Deploy, on Studio: now",
+    };
+    expect(
+      await readBack(
+        // Heard as "Reply to <Deploy, on Studio: now>, on Studio: 'ship it'" for the other thread.
+        { action: "reply", thread: "t1", text: "now, on Studio, ship it" },
+        context({ items: [deploy, deployOnStudioNow] }),
+      ),
+    ).toBe("target-ambiguous");
   });
 });

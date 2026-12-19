@@ -103,4 +103,9 @@ describe("confirmation words", () => {
     expect(confirms("Yes.", readBack)).toBe(true);
     expect(confirms("did you say yes", readBack)).toBe(false);
   });
+
+  it("says a leading zero digit by digit, so 001 and 1 differ", () => {
+    expect(normalizeSpoken("Build 001")).toBe("build zero zero one");
+    expect(normalizeSpoken("Build 1")).toBe("build one");
+  });
 });

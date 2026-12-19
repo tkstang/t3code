@@ -56,7 +56,12 @@ const SCALES: readonly [number, string][] = [
 /** A whole number in words ("2000" → "two thousand"); digit by digit past a trillion. */
 export function numberWords(digits: string): string {
   const value = Number(digits);
-  if (!Number.isSafeInteger(value) || value >= 1_000_000_000_000) {
+  // A leading zero is said digit by digit, so "001" and "1" stay apart.
+  if (
+    (digits.length > 1 && digits.startsWith("0")) ||
+    !Number.isSafeInteger(value) ||
+    value >= 1_000_000_000_000
+  ) {
     return [...digits].map((digit) => ONES[Number(digit)]).join(" ");
   }
   return wordsOf(value);
