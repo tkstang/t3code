@@ -39,6 +39,9 @@ describe("the voice key endpoint", () => {
     expect(code(502, { error: "openai-unavailable" })).toBe("voice-key-unavailable");
     expect(code(429, undefined)).toBe("voice-daily-limit");
     expect(code(500, "oops")).toBe("voice-key-unavailable");
+    expect(code(400, { code: "host-not-allowed" })).toBe("voice-endpoint-refused");
+    expect(code(405, { code: "method-not-allowed" })).toBe("voice-endpoint-refused");
+    expect(code(500, { code: "internal" })).toBe("voice-key-unavailable");
   });
 
   it("sends the token as a bearer only, and asks for nothing when not configured", async () => {

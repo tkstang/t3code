@@ -14,7 +14,9 @@ export type VoiceKeyFailure =
   /** 502 `openai-unavailable`, or any other refusal. */
   | "voice-key-unavailable"
   /** The request never got an answer, or the answer was not a key. */
-  | "voice-endpoint-unreachable";
+  | "voice-endpoint-unreachable"
+  /** Any other 4xx, such as 400 `host-not-allowed`: the endpoint URL is likely wrong. */
+  | "voice-endpoint-refused";
 
 const REQUEST_TIMEOUT_MS = 15_000;
 const ERROR_CODES: Readonly<Record<string, VoiceKeyFailure>> = {
@@ -59,7 +61,13 @@ export function readSessionKey(status: number, body: unknown): VoiceKeyResult {
       : typeof record.code === "string"
         ? ERROR_CODES[record.code]
         : undefined;
-  return { ok: false, code: named ?? STATUS_CODES[status] ?? "voice-key-unavailable" };
+  return {
+    ok: false,
+    code:
+      named ??
+      STATUS_CODES[status] ??
+      (status >= 400 && status < 500 ? "voice-endpoint-refused" : "voice-key-unavailable"),
+  };
 }
 
 export async function fetchSessionKey(

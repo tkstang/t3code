@@ -64,6 +64,11 @@ const UNAVAILABLE: Record<VoiceUnavailableCode, { title: string; body: string; s
       body: `No answer from the voice key endpoint. ${SETTINGS_HINT}`,
       settings: true,
     },
+    "voice-endpoint-refused": {
+      title: "The key endpoint refused the request",
+      body: `The endpoint answered but wouldn't issue a key. ${SETTINGS_HINT}`,
+      settings: true,
+    },
     "voice-socket-failed": {
       title: "Voice disconnected",
       body: "The connection to OpenAI failed or dropped.",
