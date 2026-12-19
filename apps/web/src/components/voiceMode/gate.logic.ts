@@ -296,6 +296,11 @@ export class ReadBackGate<R> {
       this.#refuse("speech-onset-unknown");
       return;
     }
+    // The deadline holds by the onset too, not only the timer, which a busy page can delay.
+    if (startedAt > open.drainedAt + this.#timeoutMs) {
+      this.#refuse("expired");
+      return;
+    }
     if (startedAt < open.drainedAt + this.#guardMs) {
       // Too soon after the read-back to be a reply to it: never confirms, and refuses unless its
       // words turn out to be echo of the read-back.

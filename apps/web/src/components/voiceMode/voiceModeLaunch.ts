@@ -80,6 +80,17 @@ export async function resolveLaunchTarget(
       providers.find((entry) => entry.instanceId === selection.instanceId)?.displayName ??
       selection.instanceId,
     driver: providers.find((entry) => entry.instanceId === selection.instanceId)?.driver ?? "",
+    otherDestinations: machines
+      .filter((entry) => entry.connected)
+      .flatMap((entry) =>
+        readProjects()
+          .filter(
+            (other) =>
+              other.environmentId === entry.environmentId &&
+              !(other.environmentId === environmentId && other.id === project.id),
+          )
+          .map((other) => ({ machine: entry.label, project: other.title })),
+      ),
     runtimeMode: resolved.defaultRuntimeMode,
   };
 }

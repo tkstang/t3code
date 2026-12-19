@@ -62,6 +62,8 @@ export interface LaunchTarget {
   readonly provider: string;
   /** The provider's driver kind: only some run `/name` as a skill. */
   readonly driver: string;
+  /** Every other place a launch could go: their spoken leads must not begin this read-back. */
+  readonly otherDestinations: readonly { readonly machine: string; readonly project: string }[];
   readonly runtimeMode: RuntimeMode;
 }
 
@@ -396,6 +398,19 @@ async function launchProposal(
   if (refused !== undefined) return refused;
   const target = await context.launchTarget(args.machine, args.project);
   if ("code" in target) return { ok: false, code: target.code };
+  const lead = (machine: string, project: string) =>
+    `Start a new thread on ${field("machine", machine)} in ${field("project", project)},`;
+  const readBack = closed(
+    `${lead(target.machine, target.project)} with ${field("title", target.modelSelection.model)} on ${field("title", target.provider)} in ${field("title", target.runtimeMode)}, ${told}`,
+  );
+  // As with threads: another destination whose lead could begin these words could trade words
+  // with the machine and project ("Studio" + "QA in Web", "Studio in QA" + "Web").
+  const said = normalizeSpoken(readBack);
+  const elsewhere = target.otherDestinations.some((other) => {
+    const words = normalizeSpoken(lead(other.machine, other.project));
+    return said === words || said.startsWith(`${words} `);
+  });
+  if (elsewhere) return { ok: false, code: "destination-ambiguous" };
   // A skill run's read-back says the skill runs, so only providers that run `/name` natively
   // take one (Pi wants `/skill:name`; Codex passes `/name` through as text).
   if (action === "run-skill" && !SLASH_SKILL_DRIVERS.has(target.driver)) {
@@ -416,10 +431,7 @@ async function launchProposal(
         modelSelection: target.modelSelection,
         runtimeMode: target.runtimeMode,
       },
-      // Decision V4: a skill run reads back its full prompt, as any launch does.
-      readBack: closed(
-        `Start a new thread on ${field("machine", target.machine)} in ${field("project", target.project)}, with ${model} on ${field("title", target.provider)} in ${runtimeMode}, ${told}`,
-      ),
+      readBack,
       launch: {
         provider: field("title", target.provider),
         model,

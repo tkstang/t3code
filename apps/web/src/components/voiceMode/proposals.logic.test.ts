@@ -57,6 +57,7 @@ const TARGET: LaunchTarget = {
   },
   provider: "Claude Proxy",
   driver: "claudeAgent",
+  otherDestinations: [],
   runtimeMode: "full-access",
 };
 
@@ -483,5 +484,23 @@ describe("propose_action", () => {
         context({ items: [deploy, deployOnStudioNow] }),
       ),
     ).toBe("target-ambiguous");
+  });
+
+  it("refuses a launch whose machine and project could be heard as another destination", async () => {
+    const ctx = {
+      ...context(),
+      launchTarget: async () => ({
+        ...TARGET,
+        machine: "Studio",
+        project: "QA in Web",
+        otherDestinations: [{ machine: "Studio in QA", project: "Web" }],
+      }),
+    };
+    expect(
+      await readBack(
+        { action: "launch", machine: "studio", project: "qa in web", prompt: "x" },
+        ctx,
+      ),
+    ).toBe("destination-ambiguous");
   });
 });

@@ -211,6 +211,16 @@ describe("ReadBackGate", () => {
     expect(failed.gate.open()).toBe(false);
   });
 
+  it("refuses a yes spoken past the deadline even when the expiry timer hasn't run", () => {
+    const { gate, submitted, notes, readBack } = setup();
+    readBack();
+    // The page was busy: no time passed on the timers, but the onset is 31 s after the drain.
+    gate.speechStarted("late", 1_000 + CONFIRM_TIMEOUT_MS + 1_000);
+    gate.transcription("late", "yes");
+    expect(submitted).toEqual([]);
+    expect(notes.at(-1)).toContain("expired");
+  });
+
   it("refuses a held yes when the early turn's transcript comes back blank", async () => {
     const { gate, submitted, notes, readBack, advance } = setup();
     readBack();
