@@ -85,7 +85,7 @@ describe("ReadBackGate", () => {
     await turn("u1", CONFIRM_GUARD_MS, "Yes.");
     expect(submitted).toEqual([SETTLE]);
     expect(gate.open()).toBe(false);
-    expect(notes.at(-1)).toContain("queued: settle");
+    expect(notes.at(-1)).toContain("Confirmed by Thomas: settle");
   });
 
   it("queues nothing for an unconfirmed read-back that expires", async () => {
@@ -213,6 +213,33 @@ describe("ReadBackGate", () => {
     expect(gate.open()).toBe(false);
     expect(submitted).toEqual([]);
     expect(notes).toEqual(["Not confirmed (transcription-failed); nothing was queued."]);
+  });
+
+  it("says an act whose delivery is unknown wasn't refused, and never resubmits it", async () => {
+    let now = 1_000;
+    let calls = 0;
+    const notes: string[] = [];
+    const gate = new ReadBackGate<OperationRequest>(
+      {
+        submitConfirmed: async (request) => {
+          calls += 1;
+          return { ok: "unknown", kind: request.kind };
+        },
+      },
+      { now: () => now },
+    );
+    gate.attach({ note: (text) => notes.push(text), changed: () => {} });
+    gate.propose(PROPOSAL);
+    gate.responseStarted("r1");
+    gate.transcript("r1", PROPOSAL.readBack);
+    gate.readBackDone("r1", true, true);
+    now += 500;
+    gate.speechStarted("u1", now);
+    gate.transcription("u1", "yes");
+    await gate.settled();
+    expect(calls).toBe(1);
+    expect(notes.at(-1)).toContain("unknown whether T3 received it");
+    expect(notes.at(-1)).not.toContain("nothing was sent");
   });
 
   it("voids an answer whose question changed before confirmation", async () => {

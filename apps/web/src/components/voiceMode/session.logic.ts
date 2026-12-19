@@ -488,6 +488,15 @@ export class VoiceSession {
     return true;
   }
 
+  /**
+   * A note from the page's acts to the model (an act sent after its undo delay failed, or its
+   * outcome is unknown). Dropped when no session is live.
+   */
+  note(text: string): void {
+    const live = this.#live;
+    if (live?.ready === true) this.#note(live, text);
+  }
+
   /** The page's played position for one audio item (§3). */
   played(report: VoicePlayed): void {
     const live = this.#live;

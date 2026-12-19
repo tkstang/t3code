@@ -9,6 +9,7 @@ import { useOwnerWindow } from "~/lib/ownerWindow";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
+import type { ActView } from "./acts.logic";
 import type { VoiceStateView, VoiceUnavailableCode } from "./session.logic";
 import { useVoiceMode, voiceActive, voiceMode } from "./voiceModeController";
 import { useVoiceModeDock } from "./useVoiceModeDock";
@@ -21,6 +22,16 @@ const LABELS: Record<VoiceStateView["state"], string> = {
   speaking: "Speaking",
   confirming: "Waiting for your yes",
   unavailable: "Voice unavailable",
+};
+
+const ACT_STATES: Record<ActView["state"], string> = {
+  waiting: "waiting",
+  sending: "sending…",
+  sent: "sent",
+  cancelled: "undone, never sent",
+  refused: "not sent",
+  unknown: "unknown whether T3 got it; check T3",
+  undone: "undone",
 };
 
 const SETTINGS_HINT = "Check Settings › Voice mode.";
@@ -83,9 +94,10 @@ function cost(usd: number | undefined): string | undefined {
 }
 
 export function VoiceModePanel() {
-  const { state, captions, level, audioFailed, open, endedAfterSeconds, about } = useVoiceMode();
+  const { state, captions, level, audioFailed, open, endedAfterSeconds, about, acts } =
+    useVoiceMode();
   const active = voiceActive(state);
-  const now = useNow(active);
+  const now = useNow(active || acts.some((act) => act.state === "waiting"));
   const dock = useVoiceModeDock(useOwnerWindow(), open);
   if (!open) return null;
 
@@ -270,6 +282,24 @@ export function VoiceModePanel() {
           ) : state.state === "speaking" && readBack === undefined ? (
             <p className="text-muted-foreground text-xs">Speak to interrupt.</p>
           ) : null}
+          {acts.map((act) => (
+            <div
+              key={act.id}
+              className="flex items-center gap-2 rounded-lg bg-muted/50 px-2 py-1 text-xs"
+            >
+              <span className="min-w-0 flex-1 truncate">
+                {act.label} ·{" "}
+                {act.state === "waiting" && act.sendsAt !== undefined
+                  ? `sending in ${Math.max(0, Math.ceil((act.sendsAt - now) / 1000))} s`
+                  : ACT_STATES[act.state]}
+              </span>
+              {act.undoable ? (
+                <Button size="compact" variant="outline" onClick={() => void voiceMode.undo()}>
+                  Undo
+                </Button>
+              ) : null}
+            </div>
+          ))}
           {readBack === undefined ? null : (
             <div className="rounded-lg border border-warning/40 bg-warning-surface p-2">
               <p className="text-muted-foreground text-xs">

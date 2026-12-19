@@ -13,7 +13,12 @@ import {
   type VoiceStateView,
   type VoiceTools,
 } from "./session.logic";
+import { VoiceActs, type ActView } from "./acts.logic";
+import { ReadBackGate } from "./gate.logic";
+import type { VoiceActRequest } from "./intents.logic";
 import { createToolHost } from "./toolHost.logic";
+import { resolveLaunchTarget } from "./voiceModeLaunch";
+import { voiceModeSender } from "./voiceModeSender";
 import { startVoiceAudio, type VoiceAudio } from "./voiceModeAudio";
 import { voiceModeReads } from "./voiceModeReads";
 import { readVoiceModeSettings } from "./voiceModeSettings";
@@ -41,6 +46,8 @@ export interface VoiceModeView {
   readonly endedAfterSeconds?: number;
   /** The thread the session is about: a single-thread session, or one voice narrowed to. */
   readonly about?: { readonly key: string; readonly title: string };
+  /** Recent confirmed acts: waiting in their undo delay, sent, or how they ended. */
+  readonly acts: readonly ActView[];
 }
 
 const IDLE: VoiceStateView = { state: "idle", muted: false };
@@ -50,6 +57,7 @@ const CLOSED: VoiceModeView = {
   level: 0,
   audioFailed: false,
   open: false,
+  acts: [],
 };
 
 let view = CLOSED;
@@ -81,9 +89,42 @@ function titleOf(key: string): string | undefined {
   return voiceModeReads.items().find((item) => item.key === key)?.title;
 }
 
+/** "Answer to Retry webhook deliveries": an act and its thread, for the panel. */
+function actLabel(request: VoiceActRequest): string {
+  if (request.kind === "launch") return `New thread: ${request.title}`;
+  const title =
+    titleOf(threadItemKey(request.target.environmentId, request.target.threadId)) ?? "a thread";
+  return `${ACT_WORDS[request.kind]} ${title}`;
+}
+
+const ACT_WORDS: Record<Exclude<VoiceActRequest["kind"], "launch">, string> = {
+  answer: "Answer to",
+  reply: "Reply to",
+  steer: "Steer",
+  snooze: "Snooze",
+  unsnooze: "Unsnooze",
+  settle: "Settle",
+  unsettle: "Unsettle",
+  "mark-read": "Mark read:",
+  "mark-unread": "Mark unread:",
+};
+
+// One for the page: an act in its undo delay still sends after End unless undone.
+const acts = new VoiceActs(voiceModeSender, actLabel, {
+  note: (text) => session.note(text),
+  changed: () => set({ acts: acts.views() }),
+});
+
 function tools(handles: HandleTable): VoiceTools {
   const thread = startThread;
   return createToolHost({
+    acting: {
+      gate: new ReadBackGate(acts),
+      undo: () => acts.undo(),
+      launchTarget: (machine, project) =>
+        resolveLaunchTarget(voiceModeReads.machines(), machine, project),
+      skills: () => readVoiceModeSettings().skills,
+    },
     reads: voiceModeReads,
     handles,
     ...(thread === undefined
@@ -176,6 +217,7 @@ export const voiceMode = {
     shownSelection = 0;
     set({
       ...CLOSED,
+      acts: view.acts,
       open: true,
       state: { state: "connecting", muted: false },
       ...(thread === undefined
@@ -215,8 +257,16 @@ export const voiceMode = {
   },
   /** Hides the panel after a session, dropping its kept transcript. */
   dismiss(): void {
-    if (voiceModeRunning()) return;
-    set(CLOSED);
+    if (voiceModeRunning() || view.acts.some((act) => act.state === "waiting")) return;
+    set({ ...CLOSED, acts: view.acts });
+  },
+  /** The panel's Undo: the last act, cancelled in its delay or reversed. */
+  async undo(): Promise<void> {
+    const result = await acts.undo();
+    if ("undone" in result)
+      session.note(
+        `Thomas undid the ${result.undone} with the Undo button${result.sent ? "; it was reversed" : "; it was never sent"}. Acknowledge briefly.`,
+      );
   },
 };
 

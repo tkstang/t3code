@@ -51,10 +51,11 @@ export interface GateProposal<R> {
 
 /** What confirmation submits through: the session's acts. */
 export interface GateSubmitter<R> {
-  submitConfirmed(
-    request: R,
-  ): Promise<
-    { readonly ok: true; readonly kind: string } | { readonly ok: false; readonly code: string }
+  submitConfirmed(request: R): Promise<
+    | { readonly ok: true; readonly kind: string }
+    /** Sent, but whether T3 received it is unknown: it is never sent again. */
+    | { readonly ok: "unknown"; readonly kind: string }
+    | { readonly ok: false; readonly code: string }
   >;
 }
 
@@ -341,9 +342,11 @@ export class ReadBackGate<R> {
     }
     const result = await this.#submitter.submitConfirmed(proposal.request);
     this.#note(
-      result.ok
-        ? `Confirmed by Thomas and queued: ${result.kind}. It is sent after a 2 second undo delay. Tell him briefly that he can say undo.`
-        : `Confirmed, but it couldn't be queued: ${result.code}. Tell Thomas nothing was sent.`,
+      result.ok === true
+        ? `Confirmed by Thomas: ${result.kind}. Tell him briefly; he can say undo.`
+        : result.ok === "unknown"
+          ? `Confirmed by Thomas, but it's unknown whether T3 received it: ${result.kind}. Tell him to check in T3; it won't be sent again.`
+          : `Confirmed, but it wasn't sent: ${result.code}. Tell Thomas nothing was sent.`,
     );
   }
 

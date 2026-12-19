@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { getActivity, holdsWindow } from "./activity.logic";
+import { ReadBackGate } from "./gate.logic";
+import type { VoiceActRequest } from "./intents.logic";
 import { HandleTable } from "./handles.logic";
 import { findThreads, getAttention, getThreadStatus } from "./readTools.logic";
 import { createToolHost } from "./toolHost.logic";
@@ -142,8 +144,12 @@ describe("get_thread_status", () => {
     ],
     pending: {
       kind: "question",
+      requestId: "req-1",
+      answerable: true,
       questions: [
         {
+          id: "backoff",
+          required: true,
           text: "Which backoff?",
           options: [{ label: "Exponential", description: "5 tries" }],
           multiSelect: false,
@@ -315,5 +321,35 @@ describe("the tool host", () => {
     expect(await host.call("get_thread_status", "")).toMatchObject({
       thread: { handle: "t1", title: "Retry webhooks" },
     });
+  });
+
+  it("proposes through the gate when acting, and refuses undo while a read-back is open", async () => {
+    const submitted: VoiceActRequest[] = [];
+    const gate = new ReadBackGate<VoiceActRequest>({
+      submitConfirmed: async (request) => {
+        submitted.push(request);
+        return { ok: true, kind: request.kind };
+      },
+    });
+    const handles = new HandleTable();
+    const host = createToolHost({
+      reads: fakeReads([item("a", { title: "Retry webhooks", kind: "input" })]),
+      handles,
+      timeZone: () => LA,
+      acting: {
+        gate,
+        undo: async () => ({ error: "nothing-to-undo" }),
+        launchTarget: async () => ({ code: "machine-not-found" }),
+        skills: () => [],
+      },
+    });
+    expect(host.definitions().map((tool) => tool.name)).toContain("propose_action");
+    expect(host.instructions()).toContain("say its readBack exactly");
+    await host.call("find_threads", JSON.stringify({ description: "webhooks" }));
+    expect(
+      await host.call("propose_action", JSON.stringify({ action: "settle", thread: "t1" })),
+    ).toEqual({ proposal: "p1", readBack: "Settle Retry webhooks, on Studio. Okay to proceed?" });
+    expect(await host.call("cancel_last_action", "")).toEqual({ error: "read-back-open" });
+    expect(submitted).toEqual([]);
   });
 });

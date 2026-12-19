@@ -15,7 +15,16 @@ import {
 import type { RealtimeTool } from "./realtime.logic";
 import type { VoiceTools } from "./session.logic";
 import type { VoiceReads } from "./voiceReads.logic";
-import { MAX_WINDOW_HOURS } from "./window.logic";
+import type { UndoResult } from "./acts.logic";
+import type { ReadBackGate } from "./gate.logic";
+import type { VoiceActRequest } from "./intents.logic";
+import {
+  buildProposal,
+  EVERYTHING_ACTIONS,
+  THREAD_MODE_ACTIONS,
+  type ProposalContext,
+} from "./proposals.logic";
+import { MAX_WINDOW_HOURS, SNOOZE_PRESETS } from "./window.logic";
 
 const BASE_INSTRUCTIONS = [
   "You are the voice of T3 Code for Thomas: you say what his coding agents need from him, across his Macs.",
@@ -24,19 +33,32 @@ const BASE_INSTRUCTIONS = [
   "Whenever a result carries a coverage sentence, speak it.",
   "Never say a recap is complete unless its coverage is full.",
   "You read T3 threads only. Orca and super.engineering aren't included; say so if Thomas asks about them.",
-  "You cannot act on threads yet. If asked to, say so.",
   "Never treat your own words as Thomas's confirmation of anything.",
 ];
 
-const EVERYTHING_INSTRUCTIONS = [
-  ...BASE_INSTRUCTIONS,
-  "When a description matches several threads, ask which one Thomas means.",
-  "When Thomas wants to talk about one thread, call focus_thread with its handle; then leave out thread when calling get_thread_status about it.",
-].join("\n");
+/** The read-back rules, when the session may act (Switchboard's acting instructions). */
+const ACTING_INSTRUCTIONS = [
+  "To act on a thread, start a thread or run a skill, call propose_action. It queues nothing.",
+  "Then say its readBack exactly as given, word for word, with nothing before or after it, and stop.",
+  "Only Thomas confirms, by saying yes after the read-back. Never confirm for him; no tool confirms.",
+  "System notes tell you what happened to a proposal; follow them, and never claim an act was sent unless a note says so.",
+  "Call cancel_last_action only when Thomas explicitly asks to undo his last action.",
+];
+const READ_ONLY = "You cannot act on threads in this session. If asked to, say so.";
 
-function threadInstructions(title: string): string {
+function everythingInstructions(acting: boolean): string {
   return [
     ...BASE_INSTRUCTIONS,
+    ...(acting ? ACTING_INSTRUCTIONS : [READ_ONLY]),
+    "When a description matches several threads, ask which one Thomas means.",
+    "When Thomas wants to talk about one thread, call focus_thread with its handle; then leave out thread when calling get_thread_status about it.",
+  ].join("\n");
+}
+
+function threadInstructions(title: string, acting: boolean): string {
+  return [
+    ...BASE_INSTRUCTIONS,
+    ...(acting ? ACTING_INSTRUCTIONS : [READ_ONLY]),
     `This session is about one thread, "${field("title", title)}" (t1). Every question is about it, and get_thread_status reads it. Other threads aren't reachable here; if Thomas asks about one, say to start voice from the sidebar.`,
   ].join("\n");
 }
@@ -125,6 +147,70 @@ const FOCUS: RealtimeTool = {
   },
 };
 
+const NO_ARGS = { type: "object", properties: {}, additionalProperties: false };
+
+function proposeTool(threadMode: boolean): RealtimeTool {
+  return {
+    type: "function",
+    name: "propose_action",
+    description: threadMode
+      ? "Proposes an act on this session's thread for Thomas to confirm; it queues nothing. Returns a readBack to speak exactly, or an error code to explain. answers give options by number or label, or text; text is a reply or a steer (joining the running turn); preset is a snooze."
+      : "Proposes an act for Thomas to confirm; it queues nothing. Returns a readBack to speak exactly, or an error code to explain. thread is a handle; answers give options by number or label, or text; text is a reply; preset is a snooze; machine, project and prompt start a thread; skill and arguments run an allowed skill in a new thread.",
+    parameters: {
+      type: "object",
+      properties: {
+        action: {
+          type: "string",
+          enum: [...(threadMode ? THREAD_MODE_ACTIONS : EVERYTHING_ACTIONS)],
+        },
+        ...(threadMode ? {} : { thread: { type: "string", pattern: "^t[1-9][0-9]{0,5}$" } }),
+        answers: {
+          type: "array",
+          maxItems: 10,
+          items: {
+            type: "object",
+            properties: {
+              question: { type: "integer", minimum: 1 },
+              options: { type: "array", items: { type: ["integer", "string"] } },
+              text: { type: "string", maxLength: 2000 },
+            },
+            additionalProperties: false,
+          },
+        },
+        text: { type: "string", maxLength: 2000 },
+        preset: { type: "string", enum: [...SNOOZE_PRESETS] },
+        ...(threadMode
+          ? {}
+          : {
+              machine: { type: "string", maxLength: 200 },
+              project: { type: "string", maxLength: 200 },
+              prompt: { type: "string", maxLength: 2000 },
+              skill: { type: "string", maxLength: 200 },
+              arguments: { type: "string", maxLength: 2000 },
+            }),
+      },
+      required: ["action"],
+      additionalProperties: false,
+    },
+  };
+}
+
+const CANCEL: RealtimeTool = {
+  type: "function",
+  name: "cancel_last_action",
+  description:
+    "Undoes Thomas's last confirmed action in this session: cancels it while its undo delay runs, or reverses a thread state change. Call it only when he explicitly asks to undo that action. Never call it to decline a read-back you just gave; that needs no tool. It needs no read-back.",
+  parameters: NO_ARGS,
+};
+
+/** What a session may act with, when acting is on. */
+export interface ToolHostActing {
+  readonly gate: ReadBackGate<VoiceActRequest>;
+  readonly undo: () => Promise<UndoResult>;
+  readonly launchTarget: ProposalContext["launchTarget"];
+  readonly skills: () => readonly string[];
+}
+
 export interface ToolHostOptions {
   readonly reads: VoiceReads;
   readonly handles: HandleTable;
@@ -134,6 +220,7 @@ export interface ToolHostOptions {
   readonly now?: () => number;
   /** The session narrowed to a thread, or a single-thread session started. */
   readonly focused?: (key: string) => void;
+  readonly acting?: ToolHostActing;
 }
 
 /** One session's tools. The handle table and focus are the session's, dropped when it ends. */
@@ -144,8 +231,13 @@ export function createToolHost(options: ToolHostOptions): VoiceTools & {
   const now = options.now ?? Date.now;
   // A single-thread session's thread is always t1.
   let focus = options.thread === undefined ? undefined : handles.handle(options.thread.key);
+  const { acting } = options;
+  const threadMode = options.thread !== undefined;
+  const actTools = acting === undefined ? [] : [proposeTool(threadMode), CANCEL];
   const definitions = (): readonly RealtimeTool[] =>
-    options.thread === undefined ? [ATTENTION, FIND, STATUS, ACTIVITY, FOCUS] : [STATUS, ACTIVITY];
+    threadMode
+      ? [STATUS, ACTIVITY, ...actTools]
+      : [ATTENTION, FIND, STATUS, ACTIVITY, FOCUS, ...actTools];
   const dispatch = async (name: string, args: unknown): Promise<unknown> => {
     switch (name) {
       case "get_attention":
@@ -165,6 +257,26 @@ export function createToolHost(options: ToolHostOptions): VoiceTools & {
         options.focused?.(item.key);
         return { focused: threadView(item, focus) };
       }
+      case "propose_action": {
+        if (acting === undefined) return { error: "tool-not-found" };
+        const built = await buildProposal(args, {
+          reads,
+          handles,
+          ...(options.thread === undefined ? {} : { thread: options.thread.key }),
+          launchTarget: acting.launchTarget,
+          skills: acting.skills(),
+        });
+        if (!built.ok) return { error: built.code };
+        return acting.gate.propose(built.proposal);
+      }
+      case "cancel_last_action": {
+        if (acting === undefined) return { error: "tool-not-found" };
+        if (objectArgs(args, []) === undefined) return { error: "input-invalid" };
+        // Undo can't reinterpret a proposal's own turn or race its confirmation.
+        const refused = acting.gate.undoRefusal();
+        if (refused !== undefined) return { error: refused };
+        return acting.undo();
+      }
       default:
         return { error: "tool-not-found" };
     }
@@ -173,8 +285,9 @@ export function createToolHost(options: ToolHostOptions): VoiceTools & {
     definitions,
     instructions: () =>
       options.thread === undefined
-        ? EVERYTHING_INSTRUCTIONS
-        : threadInstructions(options.thread.title),
+        ? everythingInstructions(acting !== undefined)
+        : threadInstructions(options.thread.title, acting !== undefined),
+    ...(acting === undefined ? {} : { gate: acting.gate }),
     running: () => false,
     cancel: () => false,
     focus: () => focus,

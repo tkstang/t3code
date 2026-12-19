@@ -1,0 +1,360 @@
+// Custom (tkstang/voice): `propose_action`, ported from Switchboard src/core/voice/proposals.ts at
+// 782442c. The page builds the exact request and writes the read-back from resolved fields;
+// nothing here sends anything. See fork/features/voice.md.
+import type { ModelSelection, RuntimeMode } from "@t3tools/contracts";
+
+import { field } from "./fields.logic";
+import type { GateProposal } from "./gate.logic";
+import type { HandleTable } from "./handles.logic";
+import {
+  answerValues,
+  launchTitle,
+  textRefusal,
+  VOICE_TEXT_MAX,
+  type VoiceActRequest,
+  type VoiceAnswer,
+} from "./intents.logic";
+import { READ_BACK_CLOSING } from "./readback.logic";
+import { isToolError, itemOfHandle, objectArgs } from "./readTools.logic";
+import type { VoiceReads } from "./voiceReads.logic";
+import { SNOOZE_PRESETS, type SnoozePreset } from "./window.logic";
+
+export const PROPOSE_ACTIONS = [
+  "answer",
+  "reply",
+  "steer",
+  "snooze",
+  "unsnooze",
+  "settle",
+  "unsettle",
+  "mark-read",
+  "mark-unread",
+  "launch",
+  "run-skill",
+] as const;
+export type ProposeAction = (typeof PROPOSE_ACTIONS)[number];
+
+/** A single-thread session acts only on its thread, and only these ways (decision V7). */
+export const THREAD_MODE_ACTIONS: readonly ProposeAction[] = [
+  "answer",
+  "reply",
+  "steer",
+  "snooze",
+  "settle",
+];
+/** A full session doesn't steer; a single-thread session does. */
+export const EVERYTHING_ACTIONS: readonly ProposeAction[] = PROPOSE_ACTIONS.filter(
+  (action) => action !== "steer",
+);
+
+const NAME_MAX = 200;
+const ANSWERS_MAX = 10;
+const ARGUMENT_MAX = 2000;
+
+/** Where a launch goes and what it runs with, resolved by the page. */
+export interface LaunchTarget {
+  readonly environmentId: string;
+  readonly projectId: string;
+  readonly machine: string;
+  readonly project: string;
+  readonly modelSelection: ModelSelection;
+  readonly runtimeMode: RuntimeMode;
+}
+
+export interface ProposalContext {
+  readonly reads: VoiceReads;
+  readonly handles: HandleTable;
+  /** A single-thread session's thread (`environmentId:threadId`). */
+  readonly thread?: string;
+  readonly launchTarget: (
+    machine: string,
+    project: string,
+  ) => Promise<LaunchTarget | { readonly code: string }>;
+  /** Skills voice may launch by name. */
+  readonly skills: readonly string[];
+}
+
+export type VoiceProposal = GateProposal<VoiceActRequest>;
+
+export type ProposalResult =
+  | { readonly ok: true; readonly proposal: VoiceProposal }
+  | { readonly ok: false; readonly code: string };
+
+/** Builds a proposal from the model's arguments, or refuses with a closed code. */
+export async function buildProposal(
+  input: unknown,
+  context: ProposalContext,
+): Promise<ProposalResult> {
+  const args = objectArgs(input, [
+    "action",
+    "thread",
+    "answers",
+    "text",
+    "preset",
+    "machine",
+    "project",
+    "prompt",
+    "skill",
+    "arguments",
+  ]);
+  const action = args?.action;
+  if (
+    args === undefined ||
+    typeof action !== "string" ||
+    !(PROPOSE_ACTIONS as readonly string[]).includes(action)
+  ) {
+    return { ok: false, code: "input-invalid" };
+  }
+  const allowed = context.thread === undefined ? EVERYTHING_ACTIONS : THREAD_MODE_ACTIONS;
+  if (!allowed.includes(action as ProposeAction)) return { ok: false, code: "action-not-offered" };
+  if (action === "launch" || action === "run-skill") return launchProposal(action, args, context);
+  return threadProposal(action as ProposeAction, args, context);
+}
+
+async function threadProposal(
+  action: ProposeAction,
+  args: Record<string, unknown>,
+  context: ProposalContext,
+): Promise<ProposalResult> {
+  const handle =
+    args.thread ??
+    (context.thread === undefined ? undefined : context.handles.handle(context.thread));
+  const item = itemOfHandle(handle, context.reads.items(), context.handles);
+  if (isToolError(item)) return { ok: false, code: item.error };
+  if (context.thread !== undefined && item.key !== context.thread) {
+    return { ok: false, code: "other-thread" };
+  }
+  const target = { environmentId: item.environmentId, threadId: item.threadId };
+  const title = field("title", item.title);
+  const machine = field("machine", item.machine);
+  const selectedKey = item.key;
+  const proposal = (request: VoiceActRequest, readBack: string, extra = {}): ProposalResult => ({
+    ok: true,
+    proposal: { action, request, readBack: closed(readBack), selectedKey, ...extra },
+  });
+  switch (action) {
+    case "answer":
+      return answerProposal(args.answers, { target, title, machine, selectedKey }, context);
+    case "reply":
+    case "steer": {
+      if (typeof args.text !== "string") return { ok: false, code: "input-invalid" };
+      const refused = textRefusal(args.text, VOICE_TEXT_MAX);
+      if (refused !== undefined) return refused;
+      return proposal(
+        { kind: action, target, text: args.text },
+        `${action === "reply" ? "Reply to" : "Steer"} ${title}, on ${machine}: ${quoted(args.text)}`,
+      );
+    }
+    case "snooze": {
+      const preset = args.preset;
+      if (typeof preset !== "string" || !(SNOOZE_PRESETS as readonly string[]).includes(preset)) {
+        return { ok: false, code: "input-invalid" };
+      }
+      return proposal(
+        { kind: "snooze", target, preset: preset as SnoozePreset },
+        `Snooze ${title} ${SNOOZE_WORDS[preset as SnoozePreset]}, on ${machine}.`,
+      );
+    }
+    case "unsnooze":
+    case "settle":
+    case "unsettle":
+    case "mark-read":
+    case "mark-unread":
+      return proposal({ kind: action, target }, `${STATE_VERBS[action](title)}, on ${machine}.`);
+    default:
+      return { ok: false, code: "input-invalid" };
+  }
+}
+
+/** How each preset is read; no clock time, so the words can't drift. */
+const SNOOZE_WORDS: Readonly<Record<SnoozePreset, string>> = {
+  "an-hour": "for an hour",
+  "tomorrow-morning": "until tomorrow morning",
+  "day-after-tomorrow-morning": "until the morning after tomorrow",
+  "next-week": "until next week",
+};
+
+const STATE_VERBS: Readonly<
+  Record<
+    "unsnooze" | "settle" | "unsettle" | "mark-read" | "mark-unread",
+    (title: string) => string
+  >
+> = {
+  unsnooze: (title) => `Unsnooze ${title}`,
+  settle: (title) => `Settle ${title}`,
+  unsettle: (title) => `Unsettle ${title}`,
+  "mark-read": (title) => `Mark ${title} as read`,
+  "mark-unread": (title) => `Mark ${title} as unread`,
+};
+
+async function answerProposal(
+  input: unknown,
+  thread: {
+    readonly target: { readonly environmentId: string; readonly threadId: string };
+    readonly title: string;
+    readonly machine: string;
+    readonly selectedKey: string;
+  },
+  context: ProposalContext,
+): Promise<ProposalResult> {
+  const answers = voiceAnswers(input);
+  if (answers === undefined) return { ok: false, code: "input-invalid" };
+  const { environmentId, threadId } = thread.target;
+  const state = await context.reads.read(environmentId, threadId).catch(() => "thread-unavailable");
+  if (typeof state === "string") return { ok: false, code: state };
+  const pending = state.pending;
+  if (pending === undefined) return { ok: false, code: "no-pending-request" };
+  if (pending.kind !== "question") return { ok: false, code: "not-answerable-by-voice" };
+  if (!pending.answerable) return { ok: false, code: "question-not-resumable" };
+  const built = answerValues(pending.questions, answers);
+  if (!built.ok) return built;
+  // Free text was checked unchanged by masking (`textRefusal`), so it is read as it is sent.
+  const chosen = built.value.words
+    .map((words) =>
+      quoted(
+        "text" in words
+          ? words.text
+          : words.labels.map((label) => field("optionLabel", label)).join(", "),
+        false,
+      ),
+    )
+    .join(", then ");
+  const { requestId } = pending;
+  const questionIds = pending.questions.map((question) => question.id).join("\n");
+  return {
+    ok: true,
+    proposal: {
+      action: "answer",
+      request: { kind: "answer", target: thread.target, requestId, answers: built.value.values },
+      readBack: closed(`Answer ${chosen} on ${thread.title}, on ${thread.machine}.`),
+      selectedKey: thread.selectedKey,
+      // The same request, with the same questions, must still be pending when Thomas confirms.
+      stillValid: async () => {
+        const now = await context.reads.read(environmentId, threadId).catch(() => undefined);
+        return (
+          typeof now === "object" &&
+          now.pending?.kind === "question" &&
+          now.pending.requestId === requestId &&
+          now.pending.answerable &&
+          now.pending.questions.map((question) => question.id).join("\n") === questionIds
+        );
+      },
+    },
+  };
+}
+
+function voiceAnswers(input: unknown): VoiceAnswer[] | undefined {
+  if (!Array.isArray(input) || input.length === 0 || input.length > ANSWERS_MAX) return undefined;
+  const answers: VoiceAnswer[] = [];
+  for (const value of input) {
+    const answer = objectArgs(value, ["question", "options", "text"]);
+    const options = answer?.options;
+    if (
+      answer === undefined ||
+      (answer.question !== undefined &&
+        (typeof answer.question !== "number" || !Number.isInteger(answer.question))) ||
+      (options !== undefined &&
+        (!Array.isArray(options) ||
+          !options.every(
+            (option) =>
+              typeof option === "number" ||
+              (typeof option === "string" && option.length <= NAME_MAX),
+          ))) ||
+      (answer.text !== undefined && typeof answer.text !== "string")
+    ) {
+      return undefined;
+    }
+    answers.push({
+      ...(answer.question === undefined ? {} : { question: answer.question as number }),
+      ...(options === undefined ? {} : { options: options as (number | string)[] }),
+      ...(answer.text === undefined ? {} : { text: answer.text as string }),
+    });
+  }
+  return answers;
+}
+
+async function launchProposal(
+  action: "launch" | "run-skill",
+  args: Record<string, unknown>,
+  context: ProposalContext,
+): Promise<ProposalResult> {
+  if (
+    typeof args.machine !== "string" ||
+    typeof args.project !== "string" ||
+    args.machine.length > NAME_MAX ||
+    args.project.length > NAME_MAX
+  ) {
+    return { ok: false, code: "input-invalid" };
+  }
+  let prompt: string;
+  if (action === "launch") {
+    if (typeof args.prompt !== "string") return { ok: false, code: "input-invalid" };
+    prompt = args.prompt;
+  } else {
+    const skill = skillPrompt(args, context.skills);
+    if ("code" in skill) return { ok: false, code: skill.code };
+    prompt = skill.prompt;
+  }
+  const refused = textRefusal(prompt, VOICE_TEXT_MAX);
+  if (refused !== undefined) return refused;
+  const target = await context.launchTarget(args.machine, args.project);
+  if ("code" in target) return { ok: false, code: target.code };
+  const model = field("title", target.modelSelection.model);
+  const runtimeMode = field("title", target.runtimeMode);
+  return {
+    ok: true,
+    proposal: {
+      action,
+      request: {
+        kind: "launch",
+        environmentId: target.environmentId,
+        projectId: target.projectId,
+        title: launchTitle(prompt),
+        prompt,
+        modelSelection: target.modelSelection,
+        runtimeMode: target.runtimeMode,
+      },
+      // Decision V4: a skill run reads back its full prompt, as any launch does.
+      readBack: closed(
+        `Start a new thread on ${field("machine", target.machine)} in ${field("project", target.project)}, with ${model} in ${runtimeMode}, prompt: ${quoted(prompt)}`,
+      ),
+      launch: {
+        provider: field("title", target.modelSelection.instanceId),
+        model,
+        runtimeMode,
+      },
+    },
+  };
+}
+
+/** A skill run: an allowlisted skill, launched as a thread whose prompt starts `/<skill>`. */
+function skillPrompt(
+  args: Record<string, unknown>,
+  skills: readonly string[],
+): { readonly prompt: string } | { readonly code: string } {
+  const name = args.skill;
+  const extra = args.arguments;
+  if (
+    typeof name !== "string" ||
+    name.length > NAME_MAX ||
+    (extra !== undefined && (typeof extra !== "string" || extra.length > ARGUMENT_MAX))
+  ) {
+    return { code: "input-invalid" };
+  }
+  const skill = name.trim().replace(/^\//u, "");
+  if (!skills.includes(skill)) return { code: "skill-not-allowed" };
+  // The prompt invokes the skill by its name, so it must be a plain one.
+  if (!/^[\w.-]+$/u.test(skill)) return { code: "skill-name-invalid" };
+  const trimmed = typeof extra === "string" ? extra.trim() : "";
+  return { prompt: trimmed === "" ? `/${skill}` : `/${skill} ${trimmed}` };
+}
+
+/** Text in quotes, ending in a full stop unless it already ends a sentence. */
+function quoted(text: string, end = true): string {
+  const body = `'${text}'`;
+  return end && !/[.!?]$/u.test(text.trimEnd()) ? `${body}.` : body;
+}
+
+function closed(sentence: string): string {
+  return `${sentence} ${READ_BACK_CLOSING}`;
+}

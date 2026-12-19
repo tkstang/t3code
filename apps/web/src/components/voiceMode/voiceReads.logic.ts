@@ -48,10 +48,18 @@ export interface VoiceMachine {
 }
 
 export interface VoiceQuestion {
+  readonly id: string;
   readonly text: string;
-  readonly options: readonly { readonly label: string; readonly description: string }[];
+  readonly options: readonly {
+    readonly label: string;
+    readonly description: string;
+    /** What an answer sends for this option, when it differs from the label. */
+    readonly value?: string;
+  }[];
   readonly multiSelect: boolean;
   readonly allowFreeText: boolean;
+  readonly required: boolean;
+  readonly minSelections?: number;
 }
 
 export interface VoiceMessage {
@@ -79,7 +87,13 @@ export interface VoiceThreadState {
     readonly collapsed: boolean;
   }[];
   readonly pending?:
-    | { readonly kind: "question"; readonly questions: readonly VoiceQuestion[] }
+    | {
+        readonly kind: "question";
+        readonly requestId: string;
+        /** False when the run can't take an answer any more (`not_resumable`). */
+        readonly answerable: boolean;
+        readonly questions: readonly VoiceQuestion[];
+      }
     | { readonly kind: "needs-you-in-app" };
 }
 
@@ -202,14 +216,20 @@ export function voiceThreadState(projection: OrchestrationV2ThreadProjection): V
       ? {
           pending: {
             kind: "question" as const,
+            requestId: question.requestId,
+            answerable: question.responseCapability !== "not_resumable",
             questions: question.questions.map((entry) => ({
+              id: entry.id,
               text: entry.question,
               options: entry.options.map((option) => ({
                 label: option.label,
                 description: option.description,
+                ...(option.value === undefined ? {} : { value: option.value }),
               })),
               multiSelect: entry.multiSelect,
               allowFreeText: entry.allowCustomAnswer !== false,
+              required: entry.required !== false,
+              ...(entry.minSelections === undefined ? {} : { minSelections: entry.minSelections }),
             })),
           },
         }

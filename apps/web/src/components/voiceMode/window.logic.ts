@@ -229,3 +229,43 @@ function formatter(timeZone: string): Intl.DateTimeFormat {
   }
   return format;
 }
+
+/** Snooze presets voice reads as words: no clock time, so a read-back can't drift. */
+export const SNOOZE_PRESETS = [
+  "an-hour",
+  "tomorrow-morning",
+  "day-after-tomorrow-morning",
+  "next-week",
+] as const;
+export type SnoozePreset = (typeof SNOOZE_PRESETS)[number];
+const MORNING_HOUR = 9;
+
+/**
+ * The instant a preset names, computed when the act is sent: now + 1 hour, or 09:00 local on the
+ * next day, the day after, or the next Monday strictly after today.
+ */
+export function snoozeInstant(
+  preset: SnoozePreset,
+  options: { readonly now: number; readonly timeZone: string },
+): string {
+  const { now, timeZone } = options;
+  if (preset === "an-hour") return new Date(now + HOUR_MS).toISOString();
+  const today = localWall(timeZone, now);
+  let days: number;
+  if (preset === "tomorrow-morning") days = 1;
+  else if (preset === "day-after-tomorrow-morning") days = 2;
+  else {
+    // 0 is Sunday; Monday is 1. A Monday goes a week on.
+    const weekday = new Date(Date.UTC(today.year, today.month - 1, today.day)).getUTCDay();
+    days = (1 - weekday + 7) % 7 || 7;
+  }
+  return new Date(
+    instantOfWall(timeZone, {
+      year: today.year,
+      month: today.month,
+      day: today.day + days,
+      hour: MORNING_HOUR,
+      minute: 0,
+    }),
+  ).toISOString();
+}
