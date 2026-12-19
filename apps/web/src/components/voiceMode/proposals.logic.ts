@@ -14,7 +14,7 @@ import {
   type VoiceActRequest,
   type VoiceAnswer,
 } from "./intents.logic";
-import { normalizeSpoken, READ_BACK_CLOSING } from "./readback.logic";
+import { normalizeSpoken, numberWords, READ_BACK_CLOSING } from "./readback.logic";
 import { isToolError, itemOfHandle, objectArgs } from "./readTools.logic";
 import { questionSignature, type VoiceReads, type VoiceThreadItem } from "./voiceReads.logic";
 import { SNOOZE_PRESETS, type SnoozePreset } from "./window.logic";
@@ -232,6 +232,19 @@ async function answerProposal(
   if (pending === undefined) return { ok: false, code: "no-pending-request" };
   if (pending.kind !== "question") return { ok: false, code: "not-answerable-by-voice" };
   if (!pending.answerable) return { ok: false, code: "question-not-resumable" };
+  // Options are read as "option N, 'label'"; a label that says "option <number>" itself could pass
+  // for another choice, so such a question isn't answered by voice.
+  if (
+    pending.questions.some((question) =>
+      question.options.some((option) =>
+        question.options.some((_, at) =>
+          ` ${normalizeSpoken(option.label)} `.includes(` option ${numberWords(String(at + 1))} `),
+        ),
+      ),
+    )
+  ) {
+    return { ok: false, code: "options-ambiguous" };
+  }
   const built = answerValues(pending.questions, answers);
   if (!built.ok) return built;
   // Free text was checked unchanged by masking (`textRefusal`), so it is read as it is sent.
@@ -239,12 +252,15 @@ async function answerProposal(
   const several = pending.questions.length > 1;
   const chosen = built.value.words
     .map((words) => {
-      const said = quoted(
+      const said =
         "text" in words
-          ? words.text
-          : words.labels.map((label) => field("optionLabel", label)).join(", "),
-        false,
-      );
+          ? quoted(words.text, false)
+          : words.options
+              .map(
+                (option) =>
+                  `option ${option.number}, ${quoted(field("optionLabel", option.label), false)}`,
+              )
+              .join(", and ");
       return several
         ? `question ${words.index + 1}, ${field("optionLabel", words.question.header)}: ${said}`
         : said;

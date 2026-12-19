@@ -57,10 +57,12 @@ export interface VoiceAnswer {
 }
 
 /** Option labels are bounded and redacted for the read-back; free text is read in full. */
-export type AnswerWords = { readonly question: VoiceQuestion; readonly index: number } & (
-  | { readonly labels: readonly string[] }
-  | { readonly text: string }
-);
+export type AnswerWords = { readonly question: VoiceQuestion; readonly index: number } &
+  /** Each chosen option with its 1-based number, so a set can't sound like one option. */
+  (
+    | { readonly options: readonly { readonly number: number; readonly label: string }[] }
+    | { readonly text: string }
+  );
 
 export type IntentResult<T> =
   | { readonly ok: true; readonly value: T }
@@ -112,7 +114,14 @@ export function answerValues(
     words.push(
       text !== ""
         ? { question, index, text }
-        : { question, index, labels: chosen.map((option) => option.label) },
+        : {
+            question,
+            index,
+            options: chosen.map((option) => ({
+              number: question.options.indexOf(option) + 1,
+              label: option.label,
+            })),
+          },
     );
   }
   if (Object.keys(values).length === 0) return { ok: false, code: "answer-empty" };

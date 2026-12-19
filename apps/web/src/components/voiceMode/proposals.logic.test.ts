@@ -119,7 +119,8 @@ describe("propose_action", () => {
       ok: true,
       proposal: {
         request: { kind: "answer", requestId: "req-1", answers: { backoff: "exp" } },
-        readBack: "Answer 'Exponential' on Retry webhook deliveries, on Studio. Okay to proceed?",
+        readBack:
+          "Answer option 1, 'Exponential' on Retry webhook deliveries, on Studio. Okay to proceed?",
       },
     });
     expect(
@@ -241,7 +242,7 @@ describe("propose_action", () => {
       proposal: {
         request: { answers: { q1: "Linear", q2: "exp" } },
         readBack:
-          "Answer question 1, Deploy now: 'Linear', then question 2, Notify team: 'Exponential' on Retry webhook deliveries, on Studio. Okay to proceed?",
+          "Answer question 1, Deploy now: option 2, 'Linear', then question 2, Notify team: option 1, 'Exponential' on Retry webhook deliveries, on Studio. Okay to proceed?",
       },
     });
   });
@@ -415,5 +416,35 @@ describe("propose_action", () => {
         context(),
       ),
     ).toBe("input-invalid");
+  });
+
+  it("numbers each chosen option, so a set can't sound like one option, and refuses labels that fake numbers", async () => {
+    const colours = (labels: readonly string[]): VoiceThreadState => ({
+      ...QUESTION,
+      pending: {
+        kind: "question",
+        requestId: "req-3",
+        answerable: true,
+        questions: [
+          {
+            ...QUESTION_ONE,
+            multiSelect: true,
+            options: labels.map((label) => ({ label, description: label })),
+          },
+        ],
+      },
+    });
+    const pick = (options: number[], labels = ["Red", "Blue", "Red, Blue"]) =>
+      readBack(
+        { action: "answer", thread: "t1", answers: [{ options }] },
+        context({ state: () => colours(labels) }),
+      );
+    expect(await pick([1, 2])).toBe(
+      "Answer option 1, 'Red', and option 2, 'Blue' on Retry webhook deliveries, on Studio. Okay to proceed?",
+    );
+    expect(await pick([3])).toBe(
+      "Answer option 3, 'Red, Blue' on Retry webhook deliveries, on Studio. Okay to proceed?",
+    );
+    expect(await pick([1], ["Red and option 2 Blue", "Blue"])).toBe("options-ambiguous");
   });
 });
