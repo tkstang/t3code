@@ -15,6 +15,7 @@ const NAMES = new Set([
   "find_threads",
   "get_thread_status",
   "get_activity",
+  "focus_thread",
   "propose_action",
   "cancel_last_action",
 ]);
@@ -57,6 +58,10 @@ export function toolPresentation(
   } else if (name === "get_activity" && Array.isArray(result.threads)) {
     const window = record(result.window);
     detail = `${typeof window.words === "string" ? `${redact(window.words, 200)} · ` : ""}${result.threads.length} threads`;
+  } else if (name === "focus_thread") {
+    const thread = record(result.focused);
+    if (typeof thread.title === "string") detail = `about ${redact(thread.title, 200)}`;
+    if (typeof thread.handle === "string") selectedKey = handles.itemKey(thread.handle);
   } else if (name === "propose_action") {
     detail = "read-back prepared · nothing queued";
   }

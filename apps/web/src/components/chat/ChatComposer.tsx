@@ -192,6 +192,8 @@ import {
 } from "../../lib/attachmentUploadQueue";
 import { attachmentUploadBlockReason } from "../../lib/attachmentUploadState";
 import { useDictationShortcut } from "../../speech/useDictationShortcut";
+// custom: voice mode (tkstang/voice)
+import { VoiceModeThreadButton } from "../voiceMode/VoiceModeThreadButton";
 import { useDictationSubmissionShortcut } from "../../speech/useDictationSubmissionShortcut";
 import {
   useEnvironmentSpeechInput,
@@ -5349,6 +5351,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     onToggleKeepFullHistory={props.onToggleKeepFullHistory}
                   >
                     {speechControls}
+                    {/* custom: talk about this thread (tkstang/voice) */}
+                    {routeKind === "server" && activeThreadId !== null ? (
+                      <VoiceModeThreadButton
+                        environmentId={environmentId}
+                        threadId={activeThreadId}
+                        title={activeThread?.title ?? ""}
+                      />
+                    ) : null}
                     <VoiceInputSetup
                       environmentId={speechInput.transcriptionEnvironmentId}
                       open={speechInput.setup.open}

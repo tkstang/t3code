@@ -1,7 +1,9 @@
+/* oxlint-disable t3code/no-untranslated-copy -- personal English-only customization */
 // Custom (tkstang/voice): the page's one voice session, its audio and what the panel shows.
 // See fork/features/voice.md.
 import { useSyncExternalStore } from "react";
 
+import type { HandleTable } from "./handles.logic";
 import { fetchSessionKey } from "./keyEndpoint.logic";
 import { browserRealtime } from "./realtimeSocket";
 import {
@@ -11,15 +13,18 @@ import {
   type VoiceStateView,
   type VoiceTools,
 } from "./session.logic";
+import { createToolHost } from "./toolHost.logic";
 import { startVoiceAudio, type VoiceAudio } from "./voiceModeAudio";
+import { voiceModeReads } from "./voiceModeReads";
 import { readVoiceModeSettings } from "./voiceModeSettings";
+import { threadItemKey } from "./voiceReads.logic";
 
-const INSTRUCTIONS = [
-  "You are the voice of T3 Code for Thomas: you talk with him about his coding agents' threads.",
-  "Answer briefly, in plain spoken sentences.",
-  "You have no tools yet, so you cannot read or act on threads. If asked, say that this comes in a later build.",
-  "Never treat your own words as Thomas's confirmation of anything.",
-].join("\n");
+/** A single-thread session's thread (decision V7). */
+export interface VoiceModeThread {
+  readonly environmentId: string;
+  readonly threadId: string;
+  readonly title: string;
+}
 
 /** The transcript kept after End, until the next session starts (bounded). */
 const MAX_CAPTIONS = 40;
@@ -34,6 +39,8 @@ export interface VoiceModeView {
   readonly open: boolean;
   /** How long the last session ran, once it ended. */
   readonly endedAfterSeconds?: number;
+  /** The thread the session is about: a single-thread session, or one voice narrowed to. */
+  readonly about?: { readonly key: string; readonly title: string };
 }
 
 const IDLE: VoiceStateView = { state: "idle", muted: false };
@@ -66,14 +73,40 @@ function releaseAudio() {
   audio = undefined;
 }
 
-function tools(): VoiceTools {
-  return {
-    definitions: () => [],
-    call: async () => ({ error: "tool-not-found" }),
-    running: () => false,
-    cancel: () => false,
-    instructions: () => INSTRUCTIONS,
-  };
+let startThread: VoiceModeThread | undefined;
+let navigate: ((environmentId: string, threadId: string) => void) | undefined;
+let shownSelection = 0;
+
+function titleOf(key: string): string | undefined {
+  return voiceModeReads.items().find((item) => item.key === key)?.title;
+}
+
+function tools(handles: HandleTable): VoiceTools {
+  const thread = startThread;
+  return createToolHost({
+    reads: voiceModeReads,
+    handles,
+    ...(thread === undefined
+      ? {}
+      : {
+          thread: {
+            key: threadItemKey(thread.environmentId, thread.threadId),
+            title: thread.title,
+          },
+        }),
+    timeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone,
+    focused: (key) => set({ about: { key, title: titleOf(key) ?? "a thread" } }),
+  });
+}
+
+/** A thread voice names opens in the focused pane (the main window's route). */
+function followSelection(state: VoiceStateView) {
+  const version = state.selectionVersion ?? 0;
+  if (state.selectedKey === undefined || version === shownSelection) return;
+  shownSelection = version;
+  if (startThread !== undefined) return;
+  const item = voiceModeReads.items().find((entry) => entry.key === state.selectedKey);
+  if (item !== undefined) navigate?.(item.environmentId, item.threadId);
 }
 
 const session = new VoiceSession({
@@ -106,6 +139,7 @@ const session = new VoiceSession({
       const terminal = !voiceActive(state) && state.state !== "connecting";
       if (terminal) releaseAudio();
       else audio?.mute(state.muted);
+      followSelection(state);
       const startedAt = view.state.startedAt;
       set({
         state,
@@ -134,11 +168,37 @@ export const voiceModeRunning = (): boolean =>
   voiceActive(view.state) || view.state.state === "connecting";
 
 export const voiceMode = {
-  start(): void {
+  /** Starts a session about everything, or about one thread (V7). */
+  start(thread?: VoiceModeThread): void {
     if (voiceModeRunning()) return;
     audioFailed = false;
-    set({ ...CLOSED, open: true, state: { state: "connecting", muted: false } });
+    startThread = thread;
+    shownSelection = 0;
+    set({
+      ...CLOSED,
+      open: true,
+      state: { state: "connecting", muted: false },
+      ...(thread === undefined
+        ? {}
+        : {
+            about: {
+              key: threadItemKey(thread.environmentId, thread.threadId),
+              title: thread.title,
+            },
+          }),
+    });
     void session.start();
+  },
+  /** Starts again with the last session's scope. */
+  restart(): void {
+    voiceMode.start(startThread);
+  },
+  /** Where a thread voice names opens; the main window's router registers it. */
+  setNavigator(next: typeof navigate): () => void {
+    navigate = next;
+    return () => {
+      if (navigate === next) navigate = undefined;
+    };
   },
   stop(reason: VoiceEndReason = "button"): void {
     session.stop(reason);

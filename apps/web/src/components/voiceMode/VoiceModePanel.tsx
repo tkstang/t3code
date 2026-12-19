@@ -81,7 +81,7 @@ function cost(usd: number | undefined): string | undefined {
 }
 
 export function VoiceModePanel() {
-  const { state, captions, level, audioFailed, open, endedAfterSeconds } = useVoiceMode();
+  const { state, captions, level, audioFailed, open, endedAfterSeconds, about } = useVoiceMode();
   const active = voiceActive(state);
   const now = useNow(active);
   if (!open) return null;
@@ -127,7 +127,7 @@ export function VoiceModePanel() {
     <section
       aria-label="Voice session"
       data-voice-mode-panel=""
-      className="pointer-events-auto fixed right-4 bottom-4 z-50 flex max-h-[min(32rem,70dvh)] w-[min(24rem,calc(100vw-2rem))] flex-col gap-2 rounded-xl border border-border bg-popover p-3 text-popover-foreground text-sm shadow-lg/5"
+      className="pointer-events-auto fixed right-4 bottom-32 z-50 flex max-h-[min(32rem,calc(100dvh-10rem))] w-[min(24rem,calc(100vw-2rem))] flex-col gap-2 rounded-xl border border-border bg-popover p-3 text-popover-foreground text-sm shadow-lg/5"
       onMouseDown={(event) => {
         // Buttons here keep the focus where it was, so typing carries on.
         if ((event.target as HTMLElement).closest("button")) event.preventDefault();
@@ -159,7 +159,7 @@ export function VoiceModePanel() {
         <span className="ml-auto flex items-center gap-1">
           {state.state === "unavailable" ? (
             <>
-              <Button size="compact" variant="outline" onClick={voiceMode.start}>
+              <Button size="compact" variant="outline" onClick={voiceMode.restart}>
                 Try again
               </Button>
               <Button
@@ -179,7 +179,7 @@ export function VoiceModePanel() {
                   Copy
                 </Button>
               ) : null}
-              <Button size="compact" variant="outline" onClick={voiceMode.start}>
+              <Button size="compact" variant="outline" onClick={voiceMode.restart}>
                 Start again
               </Button>
               <Button
@@ -207,6 +207,12 @@ export function VoiceModePanel() {
           )}
         </span>
       </div>
+
+      {about === undefined ? null : (
+        <p className="truncate text-muted-foreground text-xs">
+          About <span className="text-foreground">{about.title}</span>
+        </p>
+      )}
 
       {state.state === "connecting" ? (
         <p className="text-muted-foreground text-xs">
