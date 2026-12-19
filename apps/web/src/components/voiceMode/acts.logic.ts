@@ -17,10 +17,11 @@ const OPPOSITE: Partial<Record<VoiceActRequest["kind"], VoiceActRequest["kind"]>
 const KEPT = 3;
 
 export type SendResult =
-  | { readonly outcome: "sent" }
+  /** A launch names the thread it created (or may have, when unknown). */
+  | { readonly outcome: "sent"; readonly threadId?: string }
   | { readonly outcome: "refused"; readonly code: string }
   /** It may have reached T3: never send it again. */
-  | { readonly outcome: "unknown" };
+  | { readonly outcome: "unknown"; readonly threadId?: string };
 
 export interface ActSender {
   /** Why this environment won't take the act now, if it won't. */
@@ -76,6 +77,11 @@ export interface ActsOptions {
   /** A system note to the model, when a session is live. */
   readonly note: (text: string) => void;
   readonly changed: () => void;
+  /** A skill run left the page (sent, or maybe): its session can watch the thread finish. */
+  readonly skillLaunched?: (
+    launch: { readonly environmentId: string; readonly threadId: string; readonly skill: string },
+    owner: object | undefined,
+  ) => void;
   readonly now?: () => number;
   readonly delayMs?: number;
 }
@@ -196,6 +202,18 @@ export class VoiceActs implements GateSubmitter<VoiceActRequest> {
     const result = await this.#send(act.request);
     act.state = result.outcome === "sent" ? "sent" : result.outcome;
     this.#options.changed();
+    const request = act.request;
+    if (
+      request.kind === "launch" &&
+      request.skill !== undefined &&
+      result.outcome !== "refused" &&
+      result.threadId !== undefined
+    ) {
+      this.#options.skillLaunched?.(
+        { environmentId: request.environmentId, threadId: result.threadId, skill: request.skill },
+        act.owner,
+      );
+    }
     if (result.outcome === "refused") {
       this.#options.note(
         `Not sent: ${act.request.kind} was refused (${result.code}). Tell Thomas nothing was sent.`,

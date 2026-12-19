@@ -29,6 +29,8 @@ export const FIELDS = {
   question: { limit: 1_000 },
   optionLabel: { limit: 200 },
   optionDescription: { limit: 400 },
+  /** A launched skill's final message, read aloud when its thread finishes. */
+  skillAnswer: { limit: 2_000, read: 8_000 },
   /** `get_thread_status`: the last 3 user or assistant messages. */
   statusExcerpt: { limit: 400, perThread: 3, total: 1_200 },
   /** `get_activity`: the last 2 assistant messages per thread, per call. */

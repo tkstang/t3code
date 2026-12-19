@@ -10,6 +10,7 @@ const SETTLE: VoiceActRequest = { kind: "settle", target: TARGET };
 function setup(results: SendResult[] = [], refusal?: string) {
   const sent: VoiceActRequest[] = [];
   const notes: string[] = [];
+  const launched: { threadId: string; skill: string; owner: object | undefined }[] = [];
   const acts = new VoiceActs(
     {
       refusal: () => refusal,
@@ -19,9 +20,14 @@ function setup(results: SendResult[] = [], refusal?: string) {
       },
     },
     (request) => `${request.kind} on Retry`,
-    { note: (text) => notes.push(text), changed: () => {} },
+    {
+      note: (text) => notes.push(text),
+      changed: () => {},
+      skillLaunched: (launch, owner) =>
+        launched.push({ threadId: launch.threadId, skill: launch.skill, owner }),
+    },
   );
-  return { acts, sent, notes };
+  return { acts, sent, notes, launched };
 }
 
 beforeEach(() => {
@@ -60,6 +66,37 @@ describe("voice acts (decision V3)", () => {
     expect(await acts.undo()).toEqual({ undone: "settle", sent: true });
     expect(sent).toEqual([SETTLE, { kind: "unsettle", target: TARGET }]);
     expect(await acts.undo()).toEqual({ error: "nothing-to-undo" });
+  });
+
+  it("hands on a skill run that left the page, sent or maybe, but not one refused or undone", async () => {
+    const run = (skill?: string): VoiceActRequest => ({
+      kind: "launch",
+      environmentId: "studio",
+      projectId: "stoa",
+      title: "Debrief",
+      prompt: "/debrief",
+      modelSelection: { instanceId: "claude", model: "claude-opus-5-5" } as never,
+      runtimeMode: "full-access",
+      ...(skill === undefined ? {} : { skill }),
+    });
+    const { acts, launched } = setup([
+      { outcome: "sent", threadId: "a" },
+      { outcome: "unknown", threadId: "b" },
+      { outcome: "refused", code: "nope" },
+      { outcome: "sent", threadId: "d" },
+    ]);
+    const owner = {};
+    for (const request of [run("debrief"), run("debrief"), run("debrief"), run()]) {
+      await acts.submitConfirmed(request, owner);
+      await vi.advanceTimersByTimeAsync(2_000);
+    }
+    await acts.submitConfirmed(run("debrief"), owner);
+    await acts.undo();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(launched).toEqual([
+      { threadId: "a", skill: "debrief", owner },
+      { threadId: "b", skill: "debrief", owner },
+    ]);
   });
 
   it("reports an unknown outcome and never resends it", async () => {

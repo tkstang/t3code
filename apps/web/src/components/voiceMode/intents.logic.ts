@@ -45,6 +45,8 @@ export type VoiceActRequest =
       readonly prompt: string;
       readonly modelSelection: ModelSelection;
       readonly runtimeMode: RuntimeMode;
+      /** A skill run's skill: voice reads the thread's final message when it finishes. */
+      readonly skill?: string;
     };
 
 /** One question's answer, as Thomas said it. */

@@ -10,6 +10,7 @@ import { connectionAtomRuntime } from "../../connection/runtime";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { readProjects, readVisibleThreadShells } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
+import { environmentThreadShells } from "../../state/threads";
 import { environmentSummaries } from "../../state/presentation";
 import { resolveEnvironmentNickname } from "../sidebar/spaces/sidebarSpaces.logic";
 import { useSidebarSpacesStore } from "../sidebar/spaces/sidebarSpacesStore";
@@ -50,6 +51,11 @@ export function allMachineLabels(): { readonly environmentId: string; readonly l
     environmentId: summary.environmentId,
     label: resolveEnvironmentNickname(nicknames, summary.environmentId, summary.environmentLabel),
   }));
+}
+
+/** Calls `listener` whenever the threads `items` reads change. */
+export function onVoiceThreadsChanged(listener: () => void): () => void {
+  return appAtomRegistry.subscribe(environmentThreadShells.visibleThreadShellsAtom, listener);
 }
 
 export const voiceModeReads: VoiceReads = {

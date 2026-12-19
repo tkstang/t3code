@@ -90,12 +90,13 @@ export const voiceModeSender: ActSender = {
           },
         },
       };
-      return outcome(
+      const result = outcome(
         await runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
           environmentId,
           input,
         }),
       );
+      return result.outcome === "refused" ? result : { ...result, threadId: input.threadId };
     }
     const threadId = request.target.threadId as ThreadId;
     switch (request.kind) {

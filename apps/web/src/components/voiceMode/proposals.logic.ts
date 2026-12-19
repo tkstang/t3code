@@ -424,6 +424,7 @@ async function launchProposal(
   // What the read-back says the thread is told: the prompt, or the skill and its arguments in
   // words, since normalization drops the slash that makes a prompt a skill run.
   let told: string;
+  let skillName: string | undefined;
   if (action === "launch") {
     if (typeof args.prompt !== "string") return { ok: false, code: "input-invalid" };
     // A prompt that names a skill would run it outside the allowlist.
@@ -434,6 +435,7 @@ async function launchProposal(
     const skill = skillPrompt(args, context.skills);
     if ("code" in skill) return { ok: false, code: skill.code };
     prompt = skill.prompt;
+    skillName = skill.name;
     told = skillWords(skill.name, skill.arguments);
     // Spoken, a hyphenated name and a name with arguments can sound the same ("review-with-fix",
     // "review, with: 'fix'"): refuse when another allowed skill could be heard in these words.
@@ -482,6 +484,7 @@ async function launchProposal(
         prompt,
         modelSelection: target.modelSelection,
         runtimeMode: target.runtimeMode,
+        ...(skillName === undefined ? {} : { skill: skillName }),
       },
       readBack,
       launch: {

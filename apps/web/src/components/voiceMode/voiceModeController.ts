@@ -21,7 +21,8 @@ import { voiceClock } from "./voiceClock";
 import { resolveLaunchTarget } from "./voiceModeLaunch";
 import { voiceModeSender } from "./voiceModeSender";
 import { startVoiceAudio, type VoiceAudio } from "./voiceModeAudio";
-import { voiceModeReads } from "./voiceModeReads";
+import { onVoiceThreadsChanged, voiceModeReads } from "./voiceModeReads";
+import { skillResultNote, skillWatchStep, type SkillWatch } from "./skillResults.logic";
 import { readVoiceModeSettings } from "./voiceModeSettings";
 import { threadItemKey } from "./voiceReads.logic";
 
@@ -114,12 +115,51 @@ const ACT_WORDS: Record<Exclude<VoiceActRequest["kind"], "launch">, string> = {
 const acts = new VoiceActs(voiceModeSender, actLabel, {
   note: (text) => session.note(text),
   changed: () => set({ acts: acts.views() }),
+  skillLaunched: (launch, owner) => {
+    if (owner === undefined || owner !== sessionOwner || !voiceModeRunning()) return;
+    skillWatches.push({ ...launch, seenWorking: false });
+    stopWatching ??= onVoiceThreadsChanged(checkSkillWatches);
+    checkSkillWatches();
+  },
 });
+
+/** The live session's acts owner; skill runs it launched are watched until they finish (V4). */
+let sessionOwner: object | undefined;
+let skillWatches: SkillWatch[] = [];
+let stopWatching: (() => void) | undefined;
+
+function checkSkillWatches() {
+  const owner = sessionOwner;
+  const items = voiceModeReads.items();
+  skillWatches = skillWatches.filter((watch) => {
+    const key = threadItemKey(watch.environmentId, watch.threadId);
+    const step = skillWatchStep(
+      watch,
+      items.find((item) => item.key === key),
+    );
+    if (step.step === "wait") return true;
+    if (step.step === "note") session.note(step.note);
+    else
+      void voiceModeReads.read(watch.environmentId, watch.threadId).then((state) => {
+        if (sessionOwner === owner) session.note(skillResultNote(watch, step.item, state));
+      });
+    return false;
+  });
+  if (skillWatches.length === 0) clearSkillWatches();
+}
+
+function clearSkillWatches() {
+  skillWatches = [];
+  stopWatching?.();
+  stopWatching = undefined;
+}
 
 function tools(handles: HandleTable): VoiceTools {
   const thread = startThread;
   // This session's acts: the only ones its voice undo can reach.
   const owner = {};
+  sessionOwner = owner;
+  clearSkillWatches();
   return createToolHost({
     acting: {
       gate: new ReadBackGate(acts.forSession(owner), { now: voiceClock }),
@@ -184,8 +224,11 @@ const session = new VoiceSession({
   sink: {
     state: (state) => {
       const terminal = !voiceActive(state) && state.state !== "connecting";
-      if (terminal) releaseAudio();
-      else audio?.mute(state.muted);
+      if (terminal) {
+        releaseAudio();
+        sessionOwner = undefined;
+        clearSkillWatches();
+      } else audio?.mute(state.muted);
       followSelection(state);
       const startedAt = view.state.startedAt;
       set({
