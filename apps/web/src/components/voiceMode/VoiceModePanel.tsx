@@ -5,11 +5,13 @@ import { Link } from "@tanstack/react-router";
 import { CopyIcon, MicIcon, MicOffIcon, XIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import type { VoiceStateView, VoiceUnavailableCode } from "./session.logic";
 import { useVoiceMode, voiceActive, voiceMode } from "./voiceModeController";
+import { useVoiceModeDock } from "./useVoiceModeDock";
 
 const LABELS: Record<VoiceStateView["state"], string> = {
   idle: "Ended",
@@ -84,6 +86,7 @@ export function VoiceModePanel() {
   const { state, captions, level, audioFailed, open, endedAfterSeconds, about } = useVoiceMode();
   const active = voiceActive(state);
   const now = useNow(active);
+  const dock = useVoiceModeDock(useOwnerWindow(), open);
   if (!open) return null;
 
   const elapsed =
@@ -127,7 +130,10 @@ export function VoiceModePanel() {
     <section
       aria-label="Voice session"
       data-voice-mode-panel=""
-      className="pointer-events-auto fixed right-4 bottom-32 z-50 flex max-h-[min(32rem,calc(100dvh-10rem))] w-[min(24rem,calc(100vw-2rem))] flex-col gap-2 rounded-xl border border-border bg-popover p-3 text-popover-foreground text-sm shadow-lg/5"
+      data-docked={dock === null ? undefined : ""}
+      // Under a thread's side panel when one shows; otherwise bottom-right, clear of the composer.
+      style={dock ?? undefined}
+      className="pointer-events-auto fixed right-4 bottom-36 z-50 flex max-h-[min(32rem,calc(100dvh-11rem))] w-[min(24rem,calc(100vw-2rem))] flex-col gap-2 rounded-xl border border-border bg-popover p-3 text-popover-foreground text-sm shadow-lg/5"
       onMouseDown={(event) => {
         // Buttons here keep the focus where it was, so typing carries on.
         if ((event.target as HTMLElement).closest("button")) event.preventDefault();
