@@ -399,4 +399,38 @@ describe("the tool host", () => {
     expect(await undo).toEqual({ error: "read-back-open" });
     expect(undone).toBe(0);
   });
+
+  it("refuses an undo when a read-back opened and was cancelled while it waited", async () => {
+    const gate = new ReadBackGate<VoiceActRequest>({
+      submitConfirmed: async (request) => ({ ok: true, kind: request.kind }),
+    });
+    let undone = 0;
+    let release!: () => void;
+    const words = new Promise<void>((resolve) => (release = resolve));
+    const host = createToolHost({
+      reads: fakeReads([item("a", { title: "Retry webhooks", kind: "input" })]),
+      handles: new HandleTable(),
+      timeZone: () => LA,
+      acting: {
+        gate,
+        undo: async () => {
+          undone += 1;
+          return { undone: "settle", sent: true };
+        },
+        lastUserTurn: async (waitMs) => {
+          if (waitMs !== 0) await words;
+          return { id: "u1", text: "cancel that" };
+        },
+        launchTarget: async () => ({ code: "machine-not-found" }),
+        skills: () => [],
+      },
+    });
+    await host.call("find_threads", JSON.stringify({ description: "webhooks" }));
+    const undo = host.call("cancel_last_action", "");
+    await host.call("propose_action", JSON.stringify({ action: "settle", thread: "t1" }));
+    gate.cancel();
+    release();
+    expect(await undo).toEqual({ error: "read-back-open" });
+    expect(undone).toBe(0);
+  });
 });

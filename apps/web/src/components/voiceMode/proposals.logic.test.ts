@@ -266,6 +266,7 @@ describe("propose_action", () => {
       "/deploy the service",
       "/2review this",
       "Use $foo.bar here",
+      "Use $2foo.bar here",
     ]) {
       expect(await readBack({ action: "launch", machine: "dev", project: "stoa", prompt })).toBe(
         "prompt-names-a-skill",
@@ -280,9 +281,11 @@ describe("propose_action", () => {
         arguments: "then /deploy",
       }),
     ).toBe("prompt-names-a-skill");
-    expect(
-      await readBack({ action: "launch", machine: "dev", project: "stoa", prompt: "Costs $20k" }),
-    ).toContain("Start a new thread");
+    for (const prompt of ["Costs $20k", "Budget $1,500.50.", "About €30"]) {
+      expect(
+        await readBack({ action: "launch", machine: "dev", project: "stoa", prompt }),
+      ).toContain("Start a new thread");
+    }
   });
 
   it("names the project when another thread on the machine has the same title, else refuses", async () => {
@@ -333,5 +336,17 @@ describe("propose_action", () => {
         context({ items: [{ ...ITEM, project: "api" }, { ...twin, project: "web" }, third] }),
       ),
     ).toBe("target-ambiguous");
+  });
+
+  it("qualifies a title that sounds like another thread's qualified label, before refusing", async () => {
+    const literal = {
+      ...ITEM,
+      title: "Retry webhook deliveries in API",
+      project: "Operations",
+    };
+    const other = { ...ITEM, key: "studio:other", threadId: "other", project: "API" };
+    expect(
+      await readBack({ action: "settle", thread: "t1" }, context({ items: [literal, other] })),
+    ).toBe("Settle Retry webhook deliveries in API in Operations, on Studio. Okay to proceed?");
   });
 });

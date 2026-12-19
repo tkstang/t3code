@@ -211,6 +211,29 @@ describe("ReadBackGate", () => {
     expect(failed.gate.open()).toBe(false);
   });
 
+  it("refuses a held yes when the early turn's transcript comes back blank", async () => {
+    const { gate, submitted, notes, readBack, advance } = setup();
+    readBack();
+    await advance(100);
+    gate.speechStarted("early", 1_100);
+    await advance(900);
+    gate.speechStarted("late", 2_000);
+    gate.transcription("late", "yes");
+    gate.transcription("early", "");
+    await gate.settled();
+    expect(submitted).toEqual([]);
+    expect(notes.at(-1)).toContain("spoke-too-soon");
+  });
+
+  it("spends the second turn that refused a bound yes, so it can't authorize an undo", async () => {
+    const { gate, readBack, advance } = setup();
+    readBack();
+    await advance(500);
+    gate.speechStarted("yes", 1_500);
+    gate.speechStarted("cancel", 1_900);
+    expect(gate.undoRefusal()).toBe("proposal-turn");
+  });
+
   it("refuses when a second turn starts before the bound turn is transcribed", async () => {
     const { gate, submitted, notes, readBack, advance } = setup();
     readBack();

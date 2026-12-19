@@ -140,6 +140,11 @@ export class ReadBackGate<R> {
       : undefined;
   }
 
+  /** How many proposals have opened: an undo waiting for words checks none opened meanwhile. */
+  proposalCount(): number {
+    return this.#sequence;
+  }
+
   /** Armed: waiting for Thomas's yes (the session's `confirming` state). */
   confirming(): boolean {
     return this.#open?.drainedAt !== undefined;
@@ -280,7 +285,11 @@ export class ReadBackGate<R> {
     }
     if (open.turn !== undefined) {
       // Another turn before the bound one is transcribed: Thomas may be taking it back.
-      if (itemId !== open.turn) this.#refuse("second-turn");
+      if (itemId !== open.turn) {
+        this.#refuse("second-turn");
+        // The turn that took it back is spent: it can't also authorize an undo.
+        this.#handledTurn = itemId;
+      }
       return;
     }
     if (startedAt === undefined || !Number.isFinite(startedAt)) {
@@ -306,7 +315,8 @@ export class ReadBackGate<R> {
       // was heard during, even when a later turn has bound since: the first reply decides.
       const armed = this.#open;
       if (armed === undefined || armed.id !== heardDuring) return;
-      if (text.trim() !== "" && !isEcho(text, armed.proposal.readBack)) {
+      // Only words proven to be echo let it pass: blank words could have been a "no".
+      if (text.trim() === "" || !isEcho(text, armed.proposal.readBack)) {
         this.#refuse("spoke-too-soon");
         return;
       }

@@ -18,7 +18,7 @@ import {
 } from "./intents.logic";
 import { normalizeSpoken, READ_BACK_CLOSING } from "./readback.logic";
 import { isToolError, itemOfHandle, objectArgs } from "./readTools.logic";
-import { questionSignature, type VoiceReads } from "./voiceReads.logic";
+import { questionSignature, type VoiceReads, type VoiceThreadItem } from "./voiceReads.logic";
 import { SNOOZE_PRESETS, type SnoozePreset } from "./window.logic";
 
 export const PROPOSE_ACTIONS = [
@@ -129,53 +129,29 @@ async function threadProposal(
     return { ok: false, code: "other-thread" };
   }
   const target = { environmentId: item.environmentId, threadId: item.threadId };
-  // The read-back must name one thread: a title another thread on the machine shares adds the
-  // project, and one still shared is refused.
-  // Compared as they would be heard: redacted and bounded, then normalized like the read-back.
-  const heard = (name: "title" | "project" | "machine", text: string) =>
-    normalizeSpoken(field(name, text));
-  const twins = context.reads
-    .items()
-    .filter(
-      (other) =>
-        other.key !== item.key &&
-        heard("machine", other.machine) === heard("machine", item.machine) &&
-        heard("title", other.title) === heard("title", item.title),
-    );
-  if (
-    twins.some(
-      (other) =>
-        item.project === undefined ||
-        heard("project", other.project ?? "") === heard("project", item.project),
-    )
-  ) {
-    return { ok: false, code: "target-ambiguous" };
-  }
-  const title =
-    twins.length > 0 && item.project !== undefined
-      ? `${field("title", item.title)} in ${field("project", item.project)}`
-      : field("title", item.title);
-  // The final label must not sound like another thread's title or qualified title either.
-  const said = normalizeSpoken(title);
-  const sameMachine = context.reads
-    .items()
-    .filter(
-      (other) =>
-        other.key !== item.key &&
-        heard("machine", other.machine) === heard("machine", item.machine),
-    );
-  if (
-    sameMachine.some(
-      (other) =>
-        heard("title", other.title) === said ||
-        (other.project !== undefined &&
-          normalizeSpoken(
-            `${field("title", other.title)} in ${field("project", other.project)}`,
-          ) === said),
-    )
-  ) {
-    return { ok: false, code: "target-ambiguous" };
-  }
+  // The read-back must name one thread, compared as it would be heard (redacted, bounded,
+  // normalized): the plain title if no other thread on the machine could sound like it, else the
+  // title with its project, else refused.
+  const label = (thread: VoiceThreadItem) => field("title", thread.title);
+  const qualified = (thread: VoiceThreadItem) =>
+    thread.project === undefined
+      ? undefined
+      : `${field("title", thread.title)} in ${field("project", thread.project)}`;
+  const onMachine = normalizeSpoken(field("machine", item.machine));
+  const taken = new Set(
+    context.reads
+      .items()
+      .flatMap((other) =>
+        other.key !== item.key && normalizeSpoken(field("machine", other.machine)) === onMachine
+          ? [label(other), qualified(other)]
+          : [],
+      )
+      .flatMap((text) => (text === undefined ? [] : [normalizeSpoken(text)])),
+  );
+  const title = [label(item), qualified(item)].find(
+    (text) => text !== undefined && !taken.has(normalizeSpoken(text)),
+  );
+  if (title === undefined) return { ok: false, code: "target-ambiguous" };
   const machine = field("machine", item.machine);
   const selectedKey = item.key;
   const proposal = (request: VoiceActRequest, readBack: string, extra = {}): ProposalResult => ({
@@ -425,7 +401,9 @@ export function namesASkill(text: string): boolean {
     !text.matchAll(SKILL_MENTION_PATTERN).next().done ||
     // Any slash token: native commands and skills take any name, digits first included.
     /(?:^|\s)\/\S/u.test(text) ||
-    // Any currency sign before a name: some providers read `$name` more widely than T3 does.
-    /\p{Sc}[^\s\d]/u.test(text)
+    // Any currency-sign token but a plain amount: providers read `$name` more widely than T3.
+    [...text.matchAll(/\p{Sc}(\S+)/gu)].some(
+      (match) => !/^\d[\d,]*(?:\.\d+)?(?:[kKmMbBtT]n?)?[.,;:!?)]*$/u.test(match[1] ?? ""),
+    )
   );
 }

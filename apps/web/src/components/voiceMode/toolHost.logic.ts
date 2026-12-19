@@ -315,12 +315,14 @@ export function createToolHost(options: ToolHostOptions): VoiceTools & {
         if (refused !== undefined) return { error: refused };
         // The model's call alone never undoes: Thomas's own latest words must ask for it, and one
         // turn undoes once.
+        const proposals = acting.gate.proposalCount();
         const turn = await acting.lastUserTurn();
         if (turn === undefined || turn.id === undoneTurn || !asksToUndo(turn.text))
           return { error: "undo-not-asked" };
         // While it waited, a proposal may have opened or Thomas may have spoken again.
         const since = acting.gate.undoRefusal();
         if (since !== undefined) return { error: since };
+        if (acting.gate.proposalCount() !== proposals) return { error: "read-back-open" };
         if ((await acting.lastUserTurn(0))?.id !== turn.id) return { error: "undo-not-asked" };
         undoneTurn = turn.id;
         return acting.undo();
