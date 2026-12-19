@@ -120,8 +120,10 @@ function SkillsSection() {
   const { skills } = useVoiceModeSettings();
   const [draft, setDraft] = useState("");
   const name = draft.trim().replace(/^\//, "");
+  // Voice only runs plain names: providers cut trailing punctuation ("review." runs "review").
+  const plain = /^[a-z0-9]+(?:[-_][a-z0-9]+)*$/i.test(name);
   const add = () => {
-    if (name === "" || skills.includes(name)) return;
+    if (!plain || skills.includes(name)) return;
     writeVoiceModeSettings({ skills: [...skills, name] });
     setDraft("");
   };
@@ -169,7 +171,7 @@ function SkillsSection() {
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
         />
-        <Button size="sm" variant="outline" type="submit" disabled={name === ""}>
+        <Button size="sm" variant="outline" type="submit" disabled={!plain}>
           <PlusIcon />
           Add
         </Button>

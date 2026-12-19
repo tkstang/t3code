@@ -317,15 +317,23 @@ async function launchProposal(
     return { ok: false, code: "input-invalid" };
   }
   let prompt: string;
+  // What the read-back says the thread is told: the prompt, or the skill and its arguments in
+  // words, since normalization drops the slash that makes a prompt a skill run.
+  let told: string;
   if (action === "launch") {
     if (typeof args.prompt !== "string") return { ok: false, code: "input-invalid" };
     // A prompt that names a skill would run it outside the allowlist.
     if (namesASkill(args.prompt)) return { ok: false, code: "prompt-names-a-skill" };
     prompt = args.prompt;
+    told = `prompt: ${quoted(prompt)}`;
   } else {
     const skill = skillPrompt(args, context.skills);
     if ("code" in skill) return { ok: false, code: skill.code };
     prompt = skill.prompt;
+    told =
+      skill.arguments === ""
+        ? `running the skill ${skill.name}.`
+        : `running the skill ${skill.name}, with: ${quoted(skill.arguments)}`;
   }
   const refused = textRefusal(prompt, VOICE_TEXT_MAX);
   if (refused !== undefined) return refused;
@@ -348,7 +356,7 @@ async function launchProposal(
       },
       // Decision V4: a skill run reads back its full prompt, as any launch does.
       readBack: closed(
-        `Start a new thread on ${field("machine", target.machine)} in ${field("project", target.project)}, with ${model} on ${field("title", target.provider)} in ${runtimeMode}, prompt: ${quoted(prompt)}`,
+        `Start a new thread on ${field("machine", target.machine)} in ${field("project", target.project)}, with ${model} on ${field("title", target.provider)} in ${runtimeMode}, ${told}`,
       ),
       launch: {
         provider: field("title", target.provider),
@@ -363,7 +371,9 @@ async function launchProposal(
 function skillPrompt(
   args: Record<string, unknown>,
   skills: readonly string[],
-): { readonly prompt: string } | { readonly code: string } {
+):
+  | { readonly prompt: string; readonly name: string; readonly arguments: string }
+  | { readonly code: string } {
   const name = args.skill;
   const extra = args.arguments;
   if (
@@ -375,12 +385,17 @@ function skillPrompt(
   }
   const skill = name.trim().replace(/^\//u, "");
   if (!skills.includes(skill)) return { code: "skill-not-allowed" };
-  // The prompt invokes the skill by its name, so it must be a plain one.
-  if (!/^[\w.-]+$/u.test(skill)) return { code: "skill-name-invalid" };
+  // The prompt invokes the skill by its name, so it must be a plain one: letters and digits joined
+  // by single hyphens or underscores. Providers strip trailing punctuation ("review." runs "review").
+  if (!/^[a-z0-9]+(?:[-_][a-z0-9]+)*$/iu.test(skill)) return { code: "skill-name-invalid" };
   const trimmed = typeof extra === "string" ? extra.trim() : "";
   // Only the allowed skill runs: arguments naming another would run it too.
   if (namesASkill(trimmed)) return { code: "prompt-names-a-skill" };
-  return { prompt: trimmed === "" ? `/${skill}` : `/${skill} ${trimmed}` };
+  return {
+    prompt: trimmed === "" ? `/${skill}` : `/${skill} ${trimmed}`,
+    name: skill,
+    arguments: trimmed,
+  };
 }
 
 /** Text in quotes, ending in a full stop unless it already ends a sentence. */

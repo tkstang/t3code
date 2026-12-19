@@ -192,13 +192,20 @@ describe("propose_action", () => {
       proposal: {
         request: { kind: "launch", prompt: "/debrief the three Stoa threads active since 9 AM" },
         readBack:
-          "Start a new thread on Dev in Stoa, with claude-opus-5-5 on Claude Proxy in full-access, prompt: '/debrief the three Stoa threads active since 9 AM'. Okay to proceed?",
+          "Start a new thread on Dev in Stoa, with claude-opus-5-5 on Claude Proxy in full-access, running the skill debrief, with: 'the three Stoa threads active since 9 AM'. Okay to proceed?",
         launch: { provider: "Claude Proxy", model: "claude-opus-5-5", runtimeMode: "full-access" },
       },
     });
     expect(
       await readBack({ action: "run-skill", machine: "dev", project: "stoa", skill: "deploy" }),
     ).toBe("skill-not-allowed");
+    // A name a provider would cut short ("review." runs "review") is never a skill run.
+    expect(
+      await readBack(
+        { action: "run-skill", machine: "dev", project: "stoa", skill: "review." },
+        { ...context(), skills: ["review."] },
+      ),
+    ).toBe("skill-name-invalid");
     expect(
       await readBack({ action: "launch", machine: "laptop", project: "stoa", prompt: "x" }),
     ).toBe("machine-not-found");
