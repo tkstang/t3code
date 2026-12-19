@@ -124,7 +124,7 @@ function tools(handles: HandleTable): VoiceTools {
     acting: {
       gate: new ReadBackGate(acts.forSession(owner), { now: voiceClock }),
       undo: () => acts.undo(owner),
-      lastUserTurn: () => session.latestUserTurn(),
+      lastUserTurn: (waitMs) => session.latestUserTurn(waitMs),
       launchTarget: (machine, project) =>
         resolveLaunchTarget(voiceModeReads.machines(), machine, project),
       skills: () => readVoiceModeSettings().skills,

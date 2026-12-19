@@ -7,8 +7,14 @@ import type { PlayedReport } from "./pcm.logic";
 import playbackUrl from "./playbackWorklet.ts?worker&url";
 import { voiceClock } from "./voiceClock";
 
-/** Assumed microphone latency when the track doesn't report one: it only makes onsets earlier. */
-const DEFAULT_INPUT_LATENCY_MS = 100;
+/**
+ * Latency margins that only make the confirmation guard stricter: the microphone's latency when
+ * the track doesn't report one, and slack added to reported input and output latencies.
+ */
+const DEFAULT_INPUT_LATENCY_MS = 150;
+const INPUT_SLACK_MS = 20;
+const OUTPUT_SLACK_MS = 30;
+const MAX_LATENCY_MS = 1_000;
 
 export interface VoiceAudio {
   stop(): Promise<void>;
@@ -70,7 +76,7 @@ export async function startVoiceAudio(options: AudioOptions): Promise<VoiceAudio
     const reported = settings.latency;
     const inputLatencyMs =
       typeof reported === "number" && reported > 0
-        ? Math.min(500, reported * 1000)
+        ? Math.min(MAX_LATENCY_MS, reported * 1000 + INPUT_SLACK_MS)
         : DEFAULT_INPUT_LATENCY_MS;
     const capture = new AudioWorkletNode(audio, "t3-voice-mode-capture", { channelCount: 1 });
     capture.port.onmessage = ({ data }: MessageEvent<{ pcm?: unknown; endMs?: unknown }>) => {
@@ -110,15 +116,20 @@ export async function startVoiceAudio(options: AudioOptions): Promise<VoiceAudio
     }: MessageEvent<PlayedReport | { type: "level"; level: number }>) => {
       if (stopped) return;
       if ("type" in data) options.level?.(data.level, "output");
-      // A report says when samples left the worklet; they are heard after the output latency.
-      // Equal delays keep the reports in order.
-      else setTimeout(() => !stopped && options.played(data), outputLatencyMs);
+      else {
+        // A report says when samples left the worklet; they are heard after the output latency,
+        // read now since it can change. Never earlier than the previous report, to keep order.
+        const latency = Math.min(
+          MAX_LATENCY_MS,
+          ((audio.outputLatency || 0) + (audio.baseLatency || 0)) * 1000 + OUTPUT_SLACK_MS,
+        );
+        const due = Math.max(performance.now() + latency, lastPlayedDue);
+        lastPlayedDue = due;
+        setTimeout(() => !stopped && options.played(data), due - performance.now());
+      }
     };
     playback.connect(audio.destination);
-    const outputLatencyMs = Math.min(
-      500,
-      ((audio.outputLatency || 0) + (audio.baseLatency || 0)) * 1000,
-    );
+    let lastPlayedDue = 0;
     offs.push(() => {
       playback.port.onmessage = null;
       playback.port.close();

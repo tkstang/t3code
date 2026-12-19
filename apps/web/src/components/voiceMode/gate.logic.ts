@@ -32,7 +32,9 @@ export type GateRefusal =
   /** Thomas spoke inside the guard, and it wasn't echo of the read-back. */
   | "spoke-too-soon"
   /** A second turn began before the bound turn was transcribed. */
-  | "second-turn";
+  | "second-turn"
+  /** A yes waited for an earlier turn's transcript that never came. */
+  | "early-turn-unheard";
 
 /** A proposal as the gate holds it: the exact request, and its page-written read-back. */
 export interface GateProposal<R> {
@@ -81,8 +83,13 @@ interface Open<R> {
   drainedAt?: number;
   /** The input turn bound to the proposal. */
   turn?: string;
+  /** The bound turn said yes while an early turn was still untranscribed: held until it is. */
+  heldYes?: boolean;
   timer?: ReturnType<typeof setTimeout>;
 }
+
+/** How long a yes waits for an earlier turn's transcript before it is refused. */
+export const EARLY_TURN_WAIT_MS = 5_000;
 
 export interface GateOptions {
   readonly now?: () => number;
@@ -298,14 +305,12 @@ export class ReadBackGate<R> {
       // An early turn never confirms. Unless it is echo of the read-back it refuses the proposal it
       // was heard during, even when a later turn has bound since: the first reply decides.
       const armed = this.#open;
-      if (
-        armed !== undefined &&
-        armed.id === heardDuring &&
-        text.trim() !== "" &&
-        !isEcho(text, armed.proposal.readBack)
-      ) {
+      if (armed === undefined || armed.id !== heardDuring) return;
+      if (text.trim() !== "" && !isEcho(text, armed.proposal.readBack)) {
         this.#refuse("spoke-too-soon");
+        return;
       }
+      if (armed.heldYes === true && !this.#earlyTurnsPending(armed)) this.#accept(armed);
       return;
     }
     const open = this.#open;
@@ -316,6 +321,25 @@ export class ReadBackGate<R> {
       this.#refuse(text.trim() !== "" && confirmsWithoutEcho(text) ? "echo" : "not-confirmed");
       return;
     }
+    if (this.#earlyTurnsPending(open)) {
+      // An earlier turn may yet turn out to be a "no": the yes waits for its words.
+      open.heldYes = true;
+      open.timer = setTimeout(() => {
+        if (this.#open === open) this.#refuse("early-turn-unheard");
+      }, EARLY_TURN_WAIT_MS);
+      return;
+    }
+    this.#accept(open);
+  }
+
+  /** Whether a turn heard inside the guard of this proposal is still untranscribed. */
+  #earlyTurnsPending(open: Open<R>): boolean {
+    return [...this.#ignored.values()].includes(open.id);
+  }
+
+  /** The bound turn confirmed, and nothing earlier refuses: submit. */
+  #accept(open: Open<R>): void {
+    const itemId = open.turn;
     this.#open = undefined;
     this.#handledTurn = itemId;
     clearTimeout(open.timer);
@@ -330,8 +354,13 @@ export class ReadBackGate<R> {
 
   /** The bound turn's transcription failed: nothing was heard as a yes. */
   transcriptionFailed(itemId: string): void {
+    const heardDuring = this.#ignored.get(itemId);
     this.#ignored.delete(itemId);
-    if (this.#open?.turn === itemId) {
+    // An early turn whose words are unknown may have been a "no": it refuses its proposal.
+    if (
+      this.#open?.turn === itemId ||
+      (heardDuring !== undefined && this.#open?.id === heardDuring)
+    ) {
       this.#refuse("transcription-failed");
     }
   }

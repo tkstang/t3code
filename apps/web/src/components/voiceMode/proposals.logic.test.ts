@@ -261,7 +261,12 @@ describe("propose_action", () => {
   });
 
   it("refuses a prompt that would run a skill outside the allowlist", async () => {
-    for (const prompt of ["Please run $deploy now", "/deploy the service", "/2review this"]) {
+    for (const prompt of [
+      "Please run $deploy now",
+      "/deploy the service",
+      "/2review this",
+      "Use $foo.bar here",
+    ]) {
       expect(await readBack({ action: "launch", machine: "dev", project: "stoa", prompt })).toBe(
         "prompt-names-a-skill",
       );
@@ -313,6 +318,19 @@ describe("propose_action", () => {
             { ...twin, project: "Ops West" },
           ],
         }),
+      ),
+    ).toBe("target-ambiguous");
+    // A qualified label must not sound like another thread's own title.
+    const third = {
+      ...ITEM,
+      key: "studio:third",
+      threadId: "third",
+      title: "Retry webhook deliveries in api",
+    };
+    expect(
+      await readBack(
+        { action: "settle", thread: "t1" },
+        context({ items: [{ ...ITEM, project: "api" }, { ...twin, project: "web" }, third] }),
       ),
     ).toBe("target-ambiguous");
   });

@@ -155,6 +155,27 @@ async function threadProposal(
     twins.length > 0 && item.project !== undefined
       ? `${field("title", item.title)} in ${field("project", item.project)}`
       : field("title", item.title);
+  // The final label must not sound like another thread's title or qualified title either.
+  const said = normalizeSpoken(title);
+  const sameMachine = context.reads
+    .items()
+    .filter(
+      (other) =>
+        other.key !== item.key &&
+        heard("machine", other.machine) === heard("machine", item.machine),
+    );
+  if (
+    sameMachine.some(
+      (other) =>
+        heard("title", other.title) === said ||
+        (other.project !== undefined &&
+          normalizeSpoken(
+            `${field("title", other.title)} in ${field("project", other.project)}`,
+          ) === said),
+    )
+  ) {
+    return { ok: false, code: "target-ambiguous" };
+  }
   const machine = field("machine", item.machine);
   const selectedKey = item.key;
   const proposal = (request: VoiceActRequest, readBack: string, extra = {}): ProposalResult => ({
@@ -403,6 +424,8 @@ export function namesASkill(text: string): boolean {
   return (
     !text.matchAll(SKILL_MENTION_PATTERN).next().done ||
     // Any slash token: native commands and skills take any name, digits first included.
-    /(?:^|\s)\/\S/u.test(text)
+    /(?:^|\s)\/\S/u.test(text) ||
+    // Any currency sign before a name: some providers read `$name` more widely than T3 does.
+    /\p{Sc}[^\s\d]/u.test(text)
   );
 }
