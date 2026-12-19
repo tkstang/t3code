@@ -3,8 +3,6 @@
 // nothing here sends anything. See fork/features/voice.md.
 import type { ModelSelection, RuntimeMode } from "@t3tools/contracts";
 
-import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
-
 import { field } from "./fields.logic";
 import type { GateProposal } from "./gate.logic";
 import type { HandleTable } from "./handles.logic";
@@ -395,16 +393,11 @@ function closed(sentence: string): string {
   return `${sentence} ${READ_BACK_CLOSING}`;
 }
 
-/** A `$skill` mention, as T3 dispatches it, or a `/skill` command token. */
+/**
+ * Whether a voice-launched prompt could invoke a skill. Providers trigger skills with a currency
+ * sign or a slash, each with its own token rules, so any currency sign or slash refuses: a list of
+ * forms kept leaking ("$2kn", "€1.5", "，/review"). The skill run's own `/name` is added after.
+ */
 export function namesASkill(text: string): boolean {
-  return (
-    !text.matchAll(SKILL_MENTION_PATTERN).next().done ||
-    // Any slash token: native commands and skills take any name, digits first included.
-    /(?:^|\s)\/\S/u.test(text) ||
-    // Any currency-sign token but a plain number ("$20", "$1,500.50"; not "$20k"): providers read
-    // `$name` more widely than T3, Pi with its own amount rules.
-    [...text.matchAll(/\p{Sc}(\S+)/gu)].some(
-      (match) => !/^\d[\d,]*(?:\.\d+)?[.,;:!?)]*$/u.test(match[1] ?? ""),
-    )
-  );
+  return /[\p{Sc}/]/u.test(text);
 }

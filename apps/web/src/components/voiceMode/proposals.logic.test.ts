@@ -269,6 +269,9 @@ describe("propose_action", () => {
       "Use $2foo.bar here",
       "Check $2kn",
       "Costs $20k",
+      "About €1.5",
+      "Check this，/review",
+      "Read docs/setup.md",
     ]) {
       expect(await readBack({ action: "launch", machine: "dev", project: "stoa", prompt })).toBe(
         "prompt-names-a-skill",
@@ -283,11 +286,14 @@ describe("propose_action", () => {
         arguments: "then /deploy",
       }),
     ).toBe("prompt-names-a-skill");
-    for (const prompt of ["Costs $20", "Budget $1,500.50.", "About €30"]) {
-      expect(
-        await readBack({ action: "launch", machine: "dev", project: "stoa", prompt }),
-      ).toContain("Start a new thread");
-    }
+    expect(
+      await readBack({
+        action: "launch",
+        machine: "dev",
+        project: "stoa",
+        prompt: "Index backlinks",
+      }),
+    ).toContain("Start a new thread");
   });
 
   it("names the project when another thread on the machine has the same title, else refuses", async () => {
