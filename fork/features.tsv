@@ -16,3 +16,4 @@ space-threads	-
 space-visitor	sidebar-space-visitor
 space-window	Open in new window
 every-space	sidebar-every-space
+voice	t3code:custom:voice-mode:v1

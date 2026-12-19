@@ -28,6 +28,7 @@ import {
   KeyRoundIcon,
   MicIcon,
   LayersIcon,
+  AudioWaveformIcon,
   PanelLeftIcon,
   PaletteIcon,
   SearchIcon,
@@ -109,6 +110,7 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/appearance": PaletteIcon,
   "/settings/spaces": LayersIcon,
   "/settings/sidebar": PanelLeftIcon,
+  "/settings/voice-mode": AudioWaveformIcon, // custom: voice mode (tkstang/voice)
   "/settings/chat": MessageSquareTextIcon,
   "/settings/diffs": FileDiffIcon,
   "/settings/projects": PanelsTopLeftIcon,

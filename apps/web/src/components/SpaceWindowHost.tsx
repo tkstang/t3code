@@ -57,6 +57,7 @@ import { Empty, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { PortalContainerContext } from "./ui/portal-container";
 import { SharedTooltipProvider } from "./ui/shared-tooltip";
 import { Sidebar, SidebarProvider } from "./ui/sidebar";
+import { VoiceModePanel } from "./voiceMode/VoiceModePanel";
 
 /**
  * The router as a Space window uses it. A thread opens in this window, or in its own pop-out if it
@@ -370,6 +371,7 @@ function SpaceWindowView({ entry }: { readonly entry: SpaceWindow }) {
                     />
                   )}
                 </div>
+                <VoiceModePanel />
               </ComposerHandleContext>
             </SharedTooltipProvider>
           </PortalContainerContext>

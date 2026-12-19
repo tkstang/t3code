@@ -26,6 +26,7 @@ import { ThreadGroupDialogHost } from "../components/ThreadGroupDialog";
 import { ThreadPopoutHost } from "../components/ThreadPopoutHost";
 // custom: a Space in its own window (tkstang/space-window)
 import { SpaceWindowHost } from "../components/SpaceWindowHost";
+import { VoiceModePanel } from "../components/voiceMode/VoiceModePanel";
 import { GuestShareDialogHost } from "../components/chat/GuestShareControls";
 import { ThreadWorkspaceDialogHost } from "../components/chat/ThreadWorkspaceDialog";
 import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
@@ -237,6 +238,8 @@ function RootRouteBranch() {
       <ThreadPopoutHost />
       {/* custom: a Space in its own window (tkstang/space-window) */}
       <SpaceWindowHost />
+      {/* custom: the voice panel (tkstang/voice) */}
+      <VoiceModePanel />
     </CommandPalette>
   );
 

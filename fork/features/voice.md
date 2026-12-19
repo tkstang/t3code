@@ -1,0 +1,81 @@
+# Voice mode
+
+Branch `tkstang/voice-<nightly>`, cut from the combined `tkstang/custom-<nightly>` because its
+footer button sits beside Home (`fork/features/home.md`) and its panel draws in Space windows
+(`fork/features/space-window.md`). Edits in upstream files are marked `custom: … (tkstang/voice)`.
+A realtime spoken conversation about T3's threads, ported from Switchboard's voice (revision
+782442c): the waveform beside Home in the sidebar footer, or ⌘⇧Space, starts it; a floating panel
+bottom-right shows its state, captions, cost and read-backs.
+
+> **Before changing anything here:** if a change would reverse or weaken a decision below,
+> stop and ask Thomas. When they agree, record the new decision where Thomas says fork decisions
+> live and update this page in the same change. The design, reviewed against code, is
+> `voice-in-t3-fork.html` (2026-12-18); the decisions are r87 of the `switchboard` Meta.
+
+Stored in this browser only, under `t3code:custom:voice-mode:v1`: the key endpoint URL, the voice
+token and the skills voice may launch. Captions, tool results and audio stay in memory; the last
+session's transcript stays in the panel until it is closed or the next session starts.
+
+## Status
+
+| Step | Scope                                                                                                    | State |
+| ---- | -------------------------------------------------------------------------------------------------------- | ----- |
+| 0    | Settings, key fetch, the Realtime socket, two-way audio, the panel                                       | built |
+| 1    | Read tools (`get_attention`, `find_threads`, `get_thread_status`, `get_activity`) and single-thread mode | next  |
+| 2    | `propose_action` and `cancel_last_action` with the ported gate and the undo delay                        | later |
+| 3    | Skills as launches                                                                                       | later |
+
+## Base and upgrade
+
+Rebase onto each nightly's combined branch, after Home and Space windows. Upstream files this
+branch edits, where a nightly can conflict:
+
+- `apps/web/src/components/sidebar/SidebarChrome.tsx`: `<VoiceModeSidebarItem />` after Home's
+  item, and `<VoiceModeShortcut />` after `<HomeShortcut />`.
+- `apps/web/src/routes/__root.tsx`: `<VoiceModePanel />` after `<SpaceWindowHost />`.
+- `apps/web/src/components/SpaceWindowHost.tsx`: `<VoiceModePanel />` in each window.
+- `apps/web/src/speech/pcmResampler.ts`: a target rate (default 16 kHz), with the low-pass cutoff
+  at 0.45 of it, which is upstream's 7.2 kHz at 16 kHz.
+- `apps/web/src/speech/requestMicrophone.ts`: optional processing constraints.
+- Settings: `settingsSearch.ts` and `SettingsSidebarNav.tsx` list `/settings/voice-mode` under
+  Custom T3; `routes/_chat.settings.voice-mode.tsx` is the route.
+
+Upgrade checks:
+
+- The waveform sits right of Home. Clicking it, or ⌘⇧Space anywhere including Settings and a
+  Space window, opens the panel at "Connecting…"; again ends it.
+- With no endpoint or token, the panel says "Voice mode isn't set up" with a link to
+  Settings › Voice mode. The token field never shows a saved token.
+- With the endpoint and token set, on the MacBook: the microphone prompt appears the first time,
+  then "Listening"; speech gets a spoken answer, captions for both sides, a running clock and
+  cost. Speaking over the reply stops it. Mute stops sending audio. Esc or End ends the session
+  and the transcript stays, with Copy and Start again.
+
+## Behavior
+
+| Behavior                                                                                                                                                                                                               | Why                                                                                                                                         | Decision                  |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------- |
+| Each session asks `POST <endpoint>/voice/session-key` (`Authorization: Bearer <voice token>`) for a 60-second key. The page never holds the long-lived OpenAI key.                                                     | The page must not hold a billing key; the voice token can only mint keys, up to a daily limit the owner keeps.                              | Thomas, 2026-12-18 (V1-A) |
+| The page opens `wss://api.openai.com/v1/realtime?model=…` with subprotocols `realtime` and `openai-insecure-api-key.<key>`, and sends and plays raw PCM16 at 24 kHz itself.                                            | The confirmation gate's timing evidence (when the read-back finished playing, when speech started) is exactly what Switchboard's core used. | Thomas, 2026-12-18 (V2-A) |
+| The microphone is T3's chosen microphone (as dictation uses), asked for with echo cancellation, noise suppression and auto gain. Capture resamples with T3's resampler at 24 kHz; playback uses Switchboard's worklet. | Reuse T3's capture; the playback worklet produces the "finished playing" report the gate arms on.                                           | Thomas, 2026-12-18 (V2-A) |
+| The waveform beside Home and ⌘⇧Space start and end it; the panel floats bottom-right on every page and in each Space window.                                                                                           | Voice is most useful while in a thread.                                                                                                     | Thomas, 2026-12-18 (V6-A) |
+| Esc cancels an open read-back, and otherwise ends the session. It never undoes.                                                                                                                                        | Carried over from Switchboard.                                                                                                              | Thomas, 2026-12-18 (V3-A) |
+| A session ends after 2 minutes idle or 30 minutes in all; one runs at a time. The panel shows the running cost.                                                                                                        | Carried over from Switchboard.                                                                                                              | Thomas, 2026-12-18        |
+| The transcript stays after End, with Copy, until the panel is closed or the next session starts.                                                                                                                       | Switchboard lost it on End (2026-11-02 feedback).                                                                                           | Thomas, 2026-12-18        |
+| The voice token is written only to the fork's storage key, never logged or shown after entry. Its module reads storage itself: the shared helpers log decode failures.                                                 | A leaked token spends on Thomas's bill until revoked.                                                                                       | Thomas, 2026-12-18        |
+| The microphone opens before the key is fetched, so a refused microphone costs no key.                                                                                                                                  | Keys count toward the daily limit.                                                                                                          | agent call, 2026-12-18    |
+
+## How it works
+
+- `components/voiceMode/session.logic.ts` is Switchboard's session state machine, unchanged in
+  behavior except for where the key comes from: turn tracking, tool continuations, barge-in with
+  truncation at what played, idle and total limits, spend. `realtime.logic.ts` holds the
+  protocol, `realtimeSocket.ts` the browser socket. The `VoiceGate` interface is the confirmation
+  gate's seam; step 2 ports `gate.ts` onto it.
+- `voiceModeController.ts` owns the page's one session: it opens the audio
+  (`voiceModeAudio.ts`, the two worklets) as the session's microphone step, routes frames, played
+  reports and reply audio, and keeps what the panel shows.
+- Pure ports keep Switchboard's tests: `pcm`, `spend`, `redact` and the session (gate cases follow
+  with the gate). Timing tests that read the wall clock were dropped (T3's lint forbids them).
+
+## Ports

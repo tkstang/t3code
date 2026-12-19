@@ -21,17 +21,18 @@ export class PcmResampler {
   private readonly ratio: number;
   private readonly passthrough: boolean;
 
-  constructor(sampleRate: number) {
+  // custom: a target rate, for voice mode's 24 kHz (tkstang/voice)
+  constructor(sampleRate: number, targetRate = TARGET_RATE) {
     if (!(sampleRate > 0)) throw new Error("Invalid microphone sample rate.");
-    this.ratio = sampleRate / TARGET_RATE;
-    this.passthrough = sampleRate === TARGET_RATE;
+    this.ratio = sampleRate / targetRate;
+    this.passthrough = sampleRate === targetRate;
     // The first interpolated sample lands on the first input sample.
     if (this.ratio < 1) this.phase = 1;
-    const tapCount = sampleRate <= TARGET_RATE ? 1 : FIR_TAPS;
+    const tapCount = sampleRate <= targetRate ? 1 : FIR_TAPS;
     this.coefficients = new Float64Array(tapCount);
     this.history = new Float32Array(tapCount === 1 ? 1 : HISTORY_SIZE);
     const middle = (tapCount - 1) / 2;
-    const cutoff = 7_200 / sampleRate;
+    const cutoff = (0.45 * targetRate) / sampleRate;
     let sum = 0;
     for (let i = 0; i < tapCount; i++) {
       const x = i - middle;

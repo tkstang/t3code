@@ -1,0 +1,123 @@
+// Custom (tkstang/voice): voice mode's microphone and playback, ported from Switchboard
+// src/renderer/voice/audio.ts at 782442c. See fork/features/voice.md.
+import { chooseRecordingMicrophone } from "../../speech/browserMicrophones";
+import { requestMicrophone } from "../../speech/requestMicrophone";
+import captureUrl from "./captureWorklet.ts?worker&url";
+import type { PlayedReport } from "./pcm.logic";
+import playbackUrl from "./playbackWorklet.ts?worker&url";
+
+export interface VoiceAudio {
+  stop(): Promise<void>;
+  mute(muted: boolean): void;
+  /** Queues one reply frame (PCM16 24 kHz) under its audio item. */
+  play(id: string, audio: Uint8Array): void;
+  /** Drops queued playback: a barge-in, or the session ended. */
+  flush(): void;
+}
+
+interface AudioOptions {
+  readonly signal: AbortSignal;
+  /** Each 40 ms microphone frame, PCM16 LE mono 24 kHz. */
+  readonly frame: (pcm: Uint8Array) => void;
+  readonly played: (report: PlayedReport) => void;
+  readonly level?: (value: number, source: "input" | "output") => void;
+}
+
+const PROCESSING: MediaTrackConstraints = {
+  echoCancellation: true,
+  noiseSuppression: true,
+  autoGainControl: true,
+};
+
+/** Opens the microphone (the chosen one, as dictation uses) and both worklets. */
+export async function startVoiceAudio(options: AudioOptions): Promise<VoiceAudio> {
+  const { signal } = options;
+  let stream: MediaStream | undefined;
+  let context: AudioContext | undefined;
+  let stopped = false;
+  let muted = false;
+  const offs: (() => void)[] = [];
+  const release = async () => {
+    if (stopped) return;
+    stopped = true;
+    for (const off of offs.splice(0)) off();
+    for (const track of stream?.getTracks() ?? []) track.stop();
+    await context?.close().catch(() => undefined);
+  };
+  const onAbort = () => void release();
+  signal.addEventListener("abort", onAbort, { once: true });
+  offs.push(() => signal.removeEventListener("abort", onAbort));
+  try {
+    signal.throwIfAborted();
+    stream = await requestMicrophone(await chooseRecordingMicrophone(), signal, PROCESSING);
+    signal.throwIfAborted();
+    const audio = new AudioContext();
+    context = audio;
+    await audio.audioWorklet.addModule(captureUrl);
+    await audio.audioWorklet.addModule(playbackUrl);
+    signal.throwIfAborted();
+
+    const capture = new AudioWorkletNode(audio, "t3-voice-mode-capture", { channelCount: 1 });
+    capture.port.onmessage = ({ data }: MessageEvent<unknown>) => {
+      if (stopped || muted) return;
+      if (!(data instanceof Uint8Array) || data.byteLength < 2 || data.byteLength % 2 !== 0) return;
+      options.frame(data);
+      const pcm = new DataView(data.buffer, data.byteOffset, data.byteLength);
+      let peak = 0;
+      for (let at = 0; at < data.byteLength; at += 2)
+        peak = Math.max(peak, Math.abs(pcm.getInt16(at, true)) / 32768);
+      options.level?.(peak, "input");
+    };
+    const source = audio.createMediaStreamSource(stream);
+    source.connect(capture);
+    // The processor writes silence: connected so the graph keeps pulling it, as dictation does.
+    capture.connect(audio.destination);
+    offs.push(() => {
+      source.disconnect();
+      capture.port.onmessage = null;
+      capture.port.close();
+      capture.disconnect();
+    });
+
+    const playback = new AudioWorkletNode(audio, "t3-voice-mode-playback", {
+      numberOfInputs: 0,
+      numberOfOutputs: 1,
+      outputChannelCount: [1],
+    });
+    playback.port.onmessage = ({
+      data,
+    }: MessageEvent<PlayedReport | { type: "level"; level: number }>) => {
+      if (stopped) return;
+      if ("type" in data) options.level?.(data.level, "output");
+      else options.played(data);
+    };
+    playback.connect(audio.destination);
+    offs.push(() => {
+      playback.port.onmessage = null;
+      playback.port.close();
+      playback.disconnect();
+    });
+    await audio.resume();
+    signal.throwIfAborted();
+
+    return {
+      stop: release,
+      mute: (next) => {
+        muted = next;
+        for (const track of stream?.getTracks() ?? []) track.enabled = !next;
+        if (next) options.level?.(0, "input");
+      },
+      play: (id, pcm) => {
+        // oxlint-disable-next-line unicorn/require-post-message-target-origin -- AudioWorklet MessagePorts do not accept a target origin
+        if (!stopped) playback.port.postMessage({ type: "enqueue", id, audio: pcm });
+      },
+      flush: () => {
+        // oxlint-disable-next-line unicorn/require-post-message-target-origin -- AudioWorklet MessagePorts do not accept a target origin
+        if (!stopped) playback.port.postMessage({ type: "flush" });
+      },
+    };
+  } catch (error) {
+    await release();
+    throw error;
+  }
+}
