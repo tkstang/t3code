@@ -213,7 +213,7 @@ describe("propose_action", () => {
     ).toBe("machine-not-found");
   });
 
-  it("names each question in order when several are answered, whatever order the model gave", async () => {
+  it("leaves a request with several questions to T3", async () => {
     const two: VoiceThreadState = {
       ...QUESTION,
       pending: {
@@ -226,25 +226,19 @@ describe("propose_action", () => {
         ],
       },
     };
-    const built = await buildProposal(
-      {
-        action: "answer",
-        thread: "t1",
-        answers: [
-          { question: 2, options: ["Exponential"] },
-          { question: 1, options: ["Linear"] },
-        ],
-      },
-      context({ state: () => two }),
-    );
-    expect(built).toMatchObject({
-      ok: true,
-      proposal: {
-        request: { answers: { q1: "Linear", q2: "exp" } },
-        readBack:
-          "Answer question 1, Deploy now: option 2, 'Linear', then question 2, Notify team: option 1, 'Exponential' on Retry webhook deliveries, on Studio. Okay to proceed?",
-      },
-    });
+    expect(
+      await readBack(
+        {
+          action: "answer",
+          thread: "t1",
+          answers: [
+            { question: 1, options: ["Linear"] },
+            { question: 2, options: ["Exponential"] },
+          ],
+        },
+        context({ state: () => two }),
+      ),
+    ).toBe("several-questions-answer-in-t3");
   });
 
   it("voids an answer when a choice's value changed under the same question ids", async () => {
@@ -446,5 +440,17 @@ describe("propose_action", () => {
       "Answer option 3, 'Red, Blue' on Retry webhook deliveries, on Studio. Okay to proceed?",
     );
     expect(await pick([1], ["Red and option 2 Blue", "Blue"])).toBe("options-ambiguous");
+    // "twenty" then "One Red" would sound like option twenty-one.
+    const many = Array.from({ length: 21 }, (_, at) => `Colour ${String.fromCharCode(97 + at)}`);
+    many[19] = "One Red";
+    many[20] = "Red";
+    expect(await pick([21], many)).toBe("options-ambiguous");
+    expect(await pick([1], ["Red", "red"])).toBe("options-ambiguous");
+    expect(
+      await readBack(
+        { action: "answer", thread: "t1", answers: [{ text: "option 1 Exponential" }] },
+        context(),
+      ),
+    ).toBe("text-sounds-like-an-option");
   });
 });

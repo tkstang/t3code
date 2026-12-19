@@ -14,7 +14,7 @@ import {
   type VoiceActRequest,
   type VoiceAnswer,
 } from "./intents.logic";
-import { normalizeSpoken, numberWords, READ_BACK_CLOSING } from "./readback.logic";
+import { normalizeSpoken, READ_BACK_CLOSING } from "./readback.logic";
 import { isToolError, itemOfHandle, objectArgs } from "./readTools.logic";
 import { questionSignature, type VoiceReads, type VoiceThreadItem } from "./voiceReads.logic";
 import { SNOOZE_PRESETS, type SnoozePreset } from "./window.logic";
@@ -232,39 +232,40 @@ async function answerProposal(
   if (pending === undefined) return { ok: false, code: "no-pending-request" };
   if (pending.kind !== "question") return { ok: false, code: "not-answerable-by-voice" };
   if (!pending.answerable) return { ok: false, code: "question-not-resumable" };
-  // Options are read as "option N, 'label'"; a label that says "option <number>" itself could pass
-  // for another choice, so such a question isn't answered by voice.
+  // A read-back must decode to one answer. Voice answers one question at a time, and only when
+  // "option N, 'label'" can't be heard another way: labels that sound alike, contain "option" or
+  // start with a number word could shift a boundary ("twenty" + "one red"), so those are refused,
+  // as is free text containing "option", which could pass for a choice.
+  const question = pending.questions[0];
+  if (question === undefined || pending.questions.length > 1) {
+    return { ok: false, code: "several-questions-answer-in-t3" };
+  }
+  const spoken = question.options.map((option) =>
+    normalizeSpoken(field("optionLabel", option.label)),
+  );
   if (
-    pending.questions.some((question) =>
-      question.options.some((option) =>
-        question.options.some((_, at) =>
-          ` ${normalizeSpoken(option.label)} `.includes(` option ${numberWords(String(at + 1))} `),
-        ),
-      ),
-    )
+    new Set(spoken).size !== spoken.length ||
+    spoken.some((label) => label === "" || /\boption\b/u.test(label) || NUMBER_START.test(label))
   ) {
     return { ok: false, code: "options-ambiguous" };
+  }
+  if (answers.some((answer) => /\boption\b/u.test(normalizeSpoken(answer.text ?? "")))) {
+    return { ok: false, code: "text-sounds-like-an-option" };
   }
   const built = answerValues(pending.questions, answers);
   if (!built.ok) return built;
   // Free text was checked unchanged by masking (`textRefusal`), so it is read as it is sent.
-  // With several questions, each choice names its question, in question order.
-  const several = pending.questions.length > 1;
   const chosen = built.value.words
-    .map((words) => {
-      const said =
-        "text" in words
-          ? quoted(words.text, false)
-          : words.options
-              .map(
-                (option) =>
-                  `option ${option.number}, ${quoted(field("optionLabel", option.label), false)}`,
-              )
-              .join(", and ");
-      return several
-        ? `question ${words.index + 1}, ${field("optionLabel", words.question.header)}: ${said}`
-        : said;
-    })
+    .map((words) =>
+      "text" in words
+        ? quoted(words.text, false)
+        : words.options
+            .map(
+              (option) =>
+                `option ${option.number}, ${quoted(field("optionLabel", option.label), false)}`,
+            )
+            .join(", and "),
+    )
     .join(", then ");
   const { requestId } = pending;
   const signature = questionSignature(state);
@@ -396,6 +397,10 @@ async function launchProposal(
     },
   };
 }
+
+/** A spoken label starting like a number could run on from the option number before it. */
+const NUMBER_START =
+  /^(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|point)\b/u;
 
 /** Drivers whose agents run a leading `/name` as that skill. */
 const SLASH_SKILL_DRIVERS: ReadonlySet<string> = new Set(["claudeAgent", "cursor"]);
