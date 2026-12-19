@@ -60,7 +60,13 @@ export interface VoiceAnswer {
 export type AnswerWords = { readonly question: VoiceQuestion; readonly index: number } &
   /** Each chosen option with its 1-based number, so a set can't sound like one option. */
   (
-    | { readonly options: readonly { readonly number: number; readonly label: string }[] }
+    | {
+        readonly options: readonly {
+          readonly number: number;
+          readonly label: string;
+          readonly description: string;
+        }[];
+      }
     | { readonly text: string }
   );
 
@@ -120,6 +126,7 @@ export function answerValues(
             options: chosen.map((option) => ({
               number: question.options.indexOf(option) + 1,
               label: option.label,
+              description: option.description,
             })),
           },
     );

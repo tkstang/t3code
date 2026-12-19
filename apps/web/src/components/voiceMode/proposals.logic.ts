@@ -282,18 +282,26 @@ async function answerProposal(
     question.options.some((option) => masked(option.label)) ||
     // A label longer than its read-back bound would be clipped, hiding how it differs.
     question.options.some((option) => option.label.length > FIELDS.optionLabel.limit) ||
-    spoken.some((label) => label === "" || /\boption\b/u.test(label) || NUMBER_START.test(label))
+    spoken.some(
+      (label) =>
+        label === "" || /\b(?:option|described as)\b/u.test(label) || NUMBER_START.test(label),
+    )
   ) {
     return { ok: false, code: "options-ambiguous" };
   }
   // The question runs until "option" (a choice) or "the text" (free text), so it may contain
   // neither, and must be read whole.
+  // The header is read too, so a question differing only in it is told apart.
+  const header = question.header.trim();
   const spokenQuestion = normalizeSpoken(field("question", question.text));
+  const spokenHeader = normalizeSpoken(header);
   if (
     question.text.length > QUESTION_READ_MAX ||
+    header.length > HEADER_READ_MAX ||
     masked(question.text) ||
+    masked(header) ||
     spokenQuestion === "" ||
-    /\b(?:option|the text)\b/u.test(spokenQuestion)
+    /\b(?:option|the text)\b/u.test(`${spokenHeader} ${spokenQuestion}`)
   ) {
     return { ok: false, code: "question-not-voice-safe" };
   }
@@ -302,6 +310,21 @@ async function answerProposal(
   }
   const built = answerValues(pending.questions, answers);
   if (!built.ok) return built;
+  // A chosen option's description is read whole after its label, up to the next "option".
+  const described = built.value.words.flatMap((words) =>
+    "options" in words ? words.options.map((option) => option.description.trim()) : [],
+  );
+  if (
+    described.some(
+      (description) =>
+        description.length > DESCRIPTION_READ_MAX ||
+        masked(description) ||
+        (description !== "" && normalizeSpoken(description) === "") ||
+        /\boption\b/u.test(normalizeSpoken(description)),
+    )
+  ) {
+    return { ok: false, code: "options-ambiguous" };
+  }
   // Free text was checked unchanged by masking (`textRefusal`), so it is read as it is sent.
   const chosen = built.value.words
     .map((words) =>
@@ -310,14 +333,23 @@ async function answerProposal(
         : words.options
             .map(
               (option) =>
-                `option ${option.number}, ${quoted(field("optionLabel", option.label), false)}`,
+                `option ${option.number}, ${quoted(field("optionLabel", option.label), false)}${
+                  saysMore(option)
+                    ? `, described as ${quoted(option.description.trim(), false)}`
+                    : ""
+                }`,
             )
             .join(", and "),
     )
     .join(", then ");
   // The question is read too: a replacement with the same choices must not take this yes.
   const readBack = closed(
-    `${thread.head}, the question ${quoted(field("question", question.text), false)}: ${chosen}.`,
+    `${thread.head}, the question ${quoted(
+      header === ""
+        ? field("question", question.text)
+        : `${header}: ${field("question", question.text)}`,
+      false,
+    )}: ${chosen}.`,
   );
   if (thread.heardAsAnother(readBack)) return { ok: false, code: "target-ambiguous" };
   const { requestId } = pending;
@@ -463,6 +495,9 @@ async function launchProposal(
 
 /** A question read back whole, at most this long; a longer one is answered in T3. */
 const QUESTION_READ_MAX = 300;
+/** A question's header and a chosen option's description, read back whole; longer is answered in T3. */
+const HEADER_READ_MAX = 100;
+const DESCRIPTION_READ_MAX = 200;
 
 /** A spoken label starting like a number could run on from the option number before it. */
 const NUMBER_START =
@@ -508,6 +543,12 @@ function skillPrompt(
     name: skill,
     arguments: trimmed,
   };
+}
+
+/** Whether a description adds to its label: one that repeats it is not read. */
+function saysMore(option: { readonly label: string; readonly description: string }): boolean {
+  const spoken = normalizeSpoken(option.description);
+  return spoken !== "" && spoken !== normalizeSpoken(field("optionLabel", option.label));
 }
 
 /** Text in quotes, ending in a full stop unless it already ends a sentence. */
