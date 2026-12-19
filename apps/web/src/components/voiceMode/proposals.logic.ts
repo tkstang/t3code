@@ -3,7 +3,7 @@
 // nothing here sends anything. See fork/features/voice.md.
 import type { ModelSelection, RuntimeMode } from "@t3tools/contracts";
 
-import { field } from "./fields.logic";
+import { field, FIELDS } from "./fields.logic";
 import { maskSecrets } from "./redact.logic";
 import type { GateProposal } from "./gate.logic";
 import type { HandleTable } from "./handles.logic";
@@ -280,6 +280,8 @@ async function answerProposal(
   if (
     new Set(spoken).size !== spoken.length ||
     question.options.some((option) => masked(option.label)) ||
+    // A label longer than its read-back bound would be clipped, hiding how it differs.
+    question.options.some((option) => option.label.length > FIELDS.optionLabel.limit) ||
     spoken.some((label) => label === "" || /\boption\b/u.test(label) || NUMBER_START.test(label))
   ) {
     return { ok: false, code: "options-ambiguous" };

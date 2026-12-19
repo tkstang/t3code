@@ -367,12 +367,20 @@ describe("the voice session (voice design §1, §3)", () => {
         item_id: "u1",
         audio_start_ms: 0,
       });
-      now = 10_200;
+      // Past the flush margin and guard (10 000 + 500 + 300), inside the 3 s undo-word window.
+      now = 11_100;
       expect(h.session.audio(Buffer.alloc(40 * 48), now).accepted).toBe(true);
       h.transport.emit({
         type: "input_audio_buffer.speech_started",
         item_id: "u2",
         audio_start_ms: 40,
+      });
+      // A newer caption before the tool runs can't erase what the assistant had said.
+      h.transport.emit({
+        type: "response.output_audio_transcript.done",
+        response_id: "resp_2",
+        item_id: "item_10",
+        transcript: "One moment.",
       });
       h.transport.emit({
         type: "conversation.item.input_audio_transcription.completed",

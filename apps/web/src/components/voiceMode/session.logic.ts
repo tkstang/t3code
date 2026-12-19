@@ -293,6 +293,10 @@ class Live {
         overAssistant: boolean;
         /** Its capture-clock onset, when known. */
         onset?: number;
+        /** The assistant's words when it began, so a later caption can't erase them. */
+        assistantWords: string;
+        /** When the assistant's audio had last ended, as of its start. */
+        assistantEndAt?: number;
         settled: Promise<void>;
         settle: () => void;
       }
@@ -554,15 +558,14 @@ export class VoiceSession {
     }
     if (turn.text === undefined || turn.text === "") return undefined;
     const said = normalizeSpoken(turn.text);
-    const live = this.#live;
-    const assistant = ` ${normalizeSpoken(live?.assistantText ?? "")} `;
-    // An undo word the assistant just said can come back near-verbatim ("undo it" as "undo
-    // that"), so any turn soon after such words may be their echo.
+    // Judged by what the assistant had said when the turn began. An undo word it had just said can
+    // come back near-verbatim ("undo it" as "undo that"), so a turn soon after may be its echo.
+    const assistant = ` ${turn.assistantWords} `;
     const saidUndo = UNDO_WORDS.test(assistant);
     const soonAfter =
-      live?.assistantEndAt === undefined ||
+      turn.assistantEndAt === undefined ||
       turn.onset === undefined ||
-      turn.onset < live.assistantEndAt + ASSISTANT_UNDO_ECHO_MS;
+      turn.onset < turn.assistantEndAt + ASSISTANT_UNDO_ECHO_MS;
     return {
       id: turn.id,
       text: turn.text,
@@ -634,6 +637,8 @@ export class VoiceSession {
         live.lastTurn = {
           id: event.item_id,
           ...(onset === undefined ? {} : { onset }),
+          assistantWords: normalizeSpoken(live.assistantText),
+          ...(live.assistantEndAt === undefined ? {} : { assistantEndAt: live.assistantEndAt }),
           overAssistant:
             [...live.outputs.values()].some((item) => !item.finished) ||
             onset === undefined ||

@@ -569,5 +569,11 @@ describe("propose_action", () => {
         context({ state: () => withText("Which key?", "api_key=abc123") }),
       ),
     ).toBe("options-ambiguous");
+    expect(
+      await readBack(
+        { action: "answer", thread: "t1", answers: [{ options: [1] }] },
+        context({ state: () => withText("Which target?", `${"long ".repeat(45)}staging`) }),
+      ),
+    ).toBe("options-ambiguous");
   });
 });
