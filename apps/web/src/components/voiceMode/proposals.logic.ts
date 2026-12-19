@@ -401,9 +401,10 @@ export function namesASkill(text: string): boolean {
     !text.matchAll(SKILL_MENTION_PATTERN).next().done ||
     // Any slash token: native commands and skills take any name, digits first included.
     /(?:^|\s)\/\S/u.test(text) ||
-    // Any currency-sign token but a plain amount: providers read `$name` more widely than T3.
+    // Any currency-sign token but a plain number ("$20", "$1,500.50"; not "$20k"): providers read
+    // `$name` more widely than T3, Pi with its own amount rules.
     [...text.matchAll(/\p{Sc}(\S+)/gu)].some(
-      (match) => !/^\d[\d,]*(?:\.\d+)?(?:[kKmMbBtT]n?)?[.,;:!?)]*$/u.test(match[1] ?? ""),
+      (match) => !/^\d[\d,]*(?:\.\d+)?[.,;:!?)]*$/u.test(match[1] ?? ""),
     )
   );
 }

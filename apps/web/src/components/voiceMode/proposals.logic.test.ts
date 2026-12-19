@@ -267,6 +267,8 @@ describe("propose_action", () => {
       "/2review this",
       "Use $foo.bar here",
       "Use $2foo.bar here",
+      "Check $2kn",
+      "Costs $20k",
     ]) {
       expect(await readBack({ action: "launch", machine: "dev", project: "stoa", prompt })).toBe(
         "prompt-names-a-skill",
@@ -281,7 +283,7 @@ describe("propose_action", () => {
         arguments: "then /deploy",
       }),
     ).toBe("prompt-names-a-skill");
-    for (const prompt of ["Costs $20k", "Budget $1,500.50.", "About €30"]) {
+    for (const prompt of ["Costs $20", "Budget $1,500.50.", "About €30"]) {
       expect(
         await readBack({ action: "launch", machine: "dev", project: "stoa", prompt }),
       ).toContain("Start a new thread");
