@@ -1,6 +1,7 @@
 // Custom (tkstang/voice): ported from Switchboard src/core/voice/gate.ts at 782442c. A safety
 // boundary: changes here need a cross-model review. See fork/features/voice.md.
 import { confirms, isEcho, saysReadBack } from "./readback.logic";
+import { SERVER_VAD } from "./realtime.logic";
 
 /**
  * The confirmation gate: a proposal is queued only after the model has spoken the page's read-back
@@ -93,6 +94,8 @@ export const EARLY_TURN_WAIT_MS = 5_000;
 
 export interface GateOptions {
   readonly now?: () => number;
+  /** Server VAD reports speech this much before it began (its prefix padding). */
+  readonly onsetPaddingMs?: number;
   readonly guardMs?: number;
   readonly timeoutMs?: number;
 }
@@ -102,6 +105,7 @@ export class ReadBackGate<R> {
   readonly #now: () => number;
   readonly #guardMs: number;
   readonly #timeoutMs: number;
+  readonly #onsetPaddingMs: number;
   #listener: GateListener | undefined;
   #open: Open<R> | undefined;
   #sequence = 0;
@@ -120,6 +124,7 @@ export class ReadBackGate<R> {
     this.#now = options.now ?? Date.now;
     this.#guardMs = options.guardMs ?? CONFIRM_GUARD_MS;
     this.#timeoutMs = options.timeoutMs ?? CONFIRM_TIMEOUT_MS;
+    this.#onsetPaddingMs = options.onsetPaddingMs ?? SERVER_VAD.prefix_padding_ms;
   }
 
   attach(listener: GateListener): void {
@@ -296,8 +301,9 @@ export class ReadBackGate<R> {
       this.#refuse("speech-onset-unknown");
       return;
     }
-    // The deadline holds by the onset too, not only the timer, which a busy page can delay.
-    if (startedAt > open.drainedAt + this.#timeoutMs) {
+    // The deadline holds by the onset too, not only the timer, which a busy page can delay. The
+    // reported onset includes VAD's prefix padding, so the speech itself began up to that later.
+    if (startedAt + this.#onsetPaddingMs > open.drainedAt + this.#timeoutMs) {
       this.#refuse("expired");
       return;
     }

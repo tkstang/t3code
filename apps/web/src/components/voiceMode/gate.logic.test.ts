@@ -221,6 +221,16 @@ describe("ReadBackGate", () => {
     expect(notes.at(-1)).toContain("expired");
   });
 
+  it("counts VAD's prefix padding against the deadline", () => {
+    const { gate, submitted, notes, readBack } = setup();
+    readBack();
+    // Reported 200 ms before the deadline, so spoken up to 100 ms after it.
+    gate.speechStarted("late", 1_000 + CONFIRM_TIMEOUT_MS - 200);
+    gate.transcription("late", "yes");
+    expect(submitted).toEqual([]);
+    expect(notes.at(-1)).toContain("expired");
+  });
+
   it("refuses a held yes when the early turn's transcript comes back blank", async () => {
     const { gate, submitted, notes, readBack, advance } = setup();
     readBack();
