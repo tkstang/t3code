@@ -87,6 +87,18 @@ Upgrade checks:
 - `voiceModeController.ts` owns the page's one session: it opens the audio
   (`voiceModeAudio.ts`, the two worklets) as the session's microphone step, routes frames, played
   reports and reply audio, and keeps what the panel shows.
+- `gate.logic.ts` is the safety boundary, ported unchanged in behavior; it needs a cross-model
+  review before any change ships:
+  - **Reading.** The first response to speak after `propose_action` is the read-back. Its output
+    transcript must match the page-written text (normalized by `readback.logic.ts`), and it must
+    complete with its audio played out on the page. A mismatch or an interruption voids the
+    proposal and the model is told to propose again; a second failure in a row ends the attempt.
+  - **Armed.** The first input turn whose speech starts at least 300 ms after the playback drained
+    is bound to the proposal; earlier speech never confirms. Its transcription confirms only as one
+    of the affirmative phrases, whole, and not as echo of the read-back. Any other turn, Esc,
+    Cancel or 30 s without a turn refuses it, as does assistant audio before the turn.
+  - **Confirmed.** An answer's question is read again (a changed one voids it), then the exact
+    request goes to the page's acts, which hold it for the undo delay.
 - Pure ports keep Switchboard's tests: `pcm`, `spend`, `redact` and the session (gate cases follow
   with the gate). Timing tests that read the wall clock were dropped (T3's lint forbids them).
 

@@ -1,6 +1,7 @@
 // Custom (tkstang/voice): ported from Switchboard src/core/voice/session.test.ts at 782442c.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { ReadBackGate } from "./gate.logic";
 import type { HandleTable } from "./handles.logic";
 import type {
   ClientEvent,
@@ -162,6 +163,61 @@ function audioDelta(ms: number, response = "resp_1", item = "item_9") {
     content_index: 0,
     delta: audio(ms),
   };
+}
+
+const READ_BACK = "Settle Retry webhooks, on Mini. Okay to proceed?";
+
+/** The real session/gate boundary; only the operation submitter is stubbed. */
+function confirmationHarness(options: Partial<VoiceSessionOptions> = {}) {
+  const submitted: unknown[] = [];
+  const gate = new ReadBackGate<{ readonly kind: string; readonly target: unknown }>(
+    {
+      submitConfirmed: async (request) => {
+        submitted.push(request);
+        return { ok: true, kind: request.kind };
+      },
+    },
+    options.now === undefined ? {} : { now: options.now },
+  );
+  const h = harness({
+    ...options,
+    tools: () => ({
+      gate,
+      instructions: () => "Test instructions.",
+      definitions: () => [],
+      call: async () => ({}),
+      running: () => false,
+      cancel: () => false,
+    }),
+  });
+  const propose = () =>
+    gate.propose({
+      action: "settle",
+      request: {
+        kind: "settle",
+        target: { environmentId: "mini", threadId: "retry" },
+      },
+      readBack: READ_BACK,
+    });
+  const transcript = () =>
+    h.transport.emit({
+      type: "response.output_audio_transcript.done",
+      response_id: "resp_1",
+      item_id: "item_9",
+      transcript: READ_BACK,
+    });
+  const done = () => {
+    h.transport.emit({
+      type: "response.output_audio.done",
+      response_id: "resp_1",
+      item_id: "item_9",
+    });
+    h.transport.emit({
+      type: "response.done",
+      response: { id: "resp_1", status: "completed" },
+    });
+  };
+  return { ...h, gate, submitted, propose, transcript, done };
 }
 
 const states = (views: readonly VoiceStateView[]): VoiceStateName[] =>
@@ -747,6 +803,192 @@ describe("the voice session (voice design §1, §3)", () => {
     });
   });
 
+  describe("confirmation speech onset on the appended-input timeline", () => {
+    it("rejects early onset delivered late and accepts a later padded onset across mute and dropped frames", async () => {
+      let now = 1_000;
+      const h = confirmationHarness({ playback: "page", now: () => now });
+      await h.live();
+      h.propose();
+      h.transport.emit(audioDelta(100));
+      h.transcript();
+      // First 40 ms of input arrived while playback was still running.
+      now = 1_040;
+      expect(h.session.audio(Buffer.alloc(40 * 48)).accepted).toBe(true);
+      h.done();
+      now = 1_100;
+      h.session.played({ id: "a1", ms: 100, drained: true });
+      // A second frame spans 1380–1420: padded start 1390 is inside
+      // the 300 ms guard after the 1100 ms drain.
+      now = 1_420;
+      h.session.audio(Buffer.alloc(40 * 48));
+      // Onset in that first frame is early despite late VAD delivery.
+      now = 2_000;
+      h.transport.emit({
+        type: "input_audio_buffer.speech_started",
+        item_id: "early",
+        audio_start_ms: 20,
+      });
+      h.transport.emit({
+        type: "conversation.item.input_audio_transcription.completed",
+        item_id: "early",
+        transcript: "yes",
+      });
+      await h.gate.settled();
+      expect(h.submitted).toEqual([]);
+      expect(h.gate.confirming()).toBe(true);
+      h.transport.emit({
+        type: "input_audio_buffer.speech_started",
+        item_id: "guard",
+        audio_start_ms: 50,
+      });
+      h.transport.emit({
+        type: "conversation.item.input_audio_transcription.completed",
+        item_id: "guard",
+        transcript: "yes",
+      });
+      await h.gate.settled();
+      expect(h.submitted).toEqual([]);
+      expect(h.gate.confirming()).toBe(true);
+      // Muted and invalid frames do not advance the written-audio offset.
+      h.session.mute(true);
+      expect(h.session.audio(Buffer.alloc(40 * 48)).accepted).toBe(false);
+      h.session.mute(false);
+      expect(h.session.audio(Buffer.alloc(3)).accepted).toBe(false);
+      // Ordinary VAD commits do not reset session-cumulative offsets.
+      h.transport.emit({
+        type: "input_audio_buffer.committed",
+        item_id: "early",
+      });
+      now = 4_000;
+      expect(h.session.audio(Buffer.alloc(40 * 48)).accepted).toBe(true);
+      now = 5_000;
+      h.transport.emit({
+        type: "input_audio_buffer.speech_started",
+        item_id: "later",
+        audio_start_ms: 80,
+      });
+      // Automatic VAD assistant audio must preserve the already bound input.
+      h.transport.emit(audioDelta(40, "resp_auto", "item_auto"));
+      h.transport.emit({
+        type: "conversation.item.input_audio_transcription.completed",
+        item_id: "later",
+        transcript: "yes",
+      });
+      await h.gate.settled();
+      expect(h.submitted).toHaveLength(1);
+      h.session.stop("button");
+    });
+
+    it.each(["missing", "outside", "cleared"])(
+      "refuses confirmation with %s onset mapping",
+      async (kind) => {
+        let now = 1_000;
+        const h = confirmationHarness({ playback: "page", now: () => now });
+        await h.live();
+        h.propose();
+        h.transport.emit(audioDelta(100));
+        h.transcript();
+        h.done();
+        h.session.played({ id: "a1", ms: 100, drained: true });
+        now = 2_000;
+        h.session.audio(Buffer.alloc(40 * 48));
+        if (kind === "cleared") h.transport.emit({ type: "input_audio_buffer.cleared" });
+        h.transport.emit({
+          type: "input_audio_buffer.speech_started",
+          item_id: "u1",
+          ...(kind === "missing" ? {} : { audio_start_ms: kind === "outside" ? 50 : 0 }),
+        });
+        h.transport.emit({
+          type: "conversation.item.input_audio_transcription.completed",
+          item_id: "u1",
+          transcript: "yes",
+        });
+        await h.gate.settled();
+        expect(h.submitted).toEqual([]);
+        expect(h.gate.open()).toBe(false);
+        const notes = h.transport.of("conversation.item.create");
+        expect(JSON.stringify(notes)).toContain("speech-onset-unknown");
+        h.session.stop("button");
+      },
+    );
+  });
+
+  it("voids on new assistant audio before any transcript, then ignores its echoed yes", async () => {
+    let now = 1_000;
+    const h = confirmationHarness({ playback: "page", now: () => now });
+    await h.live();
+    h.propose();
+    h.transport.emit(audioDelta(100));
+    h.transcript();
+    h.done();
+    h.session.played({ id: "a1", ms: 100, drained: true });
+    expect(h.gate.confirming()).toBe(true);
+    // No transcript event: the positive audio delta itself must close it.
+    h.transport.emit(audioDelta(100, "resp_yes", "item_yes"));
+    expect(h.gate.open()).toBe(false);
+    expect(JSON.stringify(h.transport.of("conversation.item.create"))).toContain("assistant-audio");
+    now = 2_000;
+    h.session.audio(Buffer.alloc(40 * 48));
+    h.transport.emit({
+      type: "input_audio_buffer.speech_started",
+      item_id: "echo",
+      audio_start_ms: 0,
+    });
+    h.transport.emit({
+      type: "conversation.item.input_audio_transcription.completed",
+      item_id: "echo",
+      transcript: "yes",
+    });
+    await h.gate.settled();
+    expect(h.submitted).toEqual([]);
+    h.session.stop("button");
+  });
+
+  describe("read-back playback evidence", () => {
+    it.each(["transcript-only", "empty-delta"])(
+      "never arms a %s read-back on the page",
+      async (kind) => {
+        const h = confirmationHarness({ playback: "page" });
+        await h.live();
+        h.propose();
+        if (kind === "empty-delta") h.transport.emit(audioDelta(0));
+        h.transcript();
+        h.done();
+        h.session.played({ id: "a1", ms: 0, drained: true });
+        expect(h.gate.confirming()).toBe(false);
+        h.session.stop("button");
+      },
+    );
+
+    it("requires page drain for real audio, and arms only after it", async () => {
+      const h = confirmationHarness({ playback: "page" });
+      await h.live();
+      h.propose();
+      h.transport.emit(audioDelta(100));
+      h.transcript();
+      h.done();
+      h.session.played({ id: "a1", ms: 100, drained: false });
+      expect(h.gate.confirming()).toBe(false);
+      h.session.played({ id: "a1", ms: 100, drained: true });
+      expect(h.gate.confirming()).toBe(true);
+      h.session.stop("button");
+    });
+
+    it("requires a fresh drain when 40 ms arrives after a prior 100 ms drain", async () => {
+      const h = confirmationHarness({ playback: "page" });
+      await h.live();
+      h.propose();
+      h.transport.emit(audioDelta(100));
+      h.session.played({ id: "a1", ms: 100, drained: true });
+      h.transport.emit(audioDelta(40));
+      h.transcript();
+      h.done();
+      expect(h.gate.confirming()).toBe(false);
+      h.session.played({ id: "a1", ms: 140, drained: true });
+      expect(h.gate.confirming()).toBe(true);
+      h.session.stop("button");
+    });
+  });
   describe("text turns (§10, the live-check harness)", () => {
     it("sends a text turn as a user message and asks for a response, only while listening", async () => {
       const h = harness({ playback: "none" });
