@@ -32,6 +32,7 @@ const ACT_STATES: Record<ActView["state"], string> = {
   refused: "not sent",
   unknown: "unknown whether T3 got it; check T3",
   undone: "undone",
+  "undo-unknown": "undo sent; unknown whether T3 got it, check T3",
 };
 
 const SETTINGS_HINT = "Check Settings › Voice mode.";

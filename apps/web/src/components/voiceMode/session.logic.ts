@@ -275,6 +275,8 @@ class Live {
   readonly responses = new Map<string, ResponseTrack>();
   readonly outputs = new Map<string, OutputItem>();
   readonly captions = new Map<string, { id: string; text: string }>();
+  /** Thomas's latest speech turn, and its transcript once it completes ('' when it failed). */
+  lastTurn: { id: string; text?: string; settled: Promise<void>; settle: () => void } | undefined;
   outputSeq = 0;
   captionSeq = 0;
   readonly timers: ReturnType<typeof setTimeout>[] = [];
@@ -430,7 +432,11 @@ export class VoiceSession {
    * One microphone frame (PCM16 LE mono 24 kHz): sent in every live state
    * unless muted, at most 16 KB and a whole number of samples.
    */
-  audio(frame: Uint8Array): { readonly accepted: boolean } {
+  audio(
+    frame: Uint8Array,
+    /** When the frame's last sample was captured; the arrival time when the page can't say. */
+    capturedAt?: number,
+  ): { readonly accepted: boolean } {
     const live = this.#live;
     if (
       live === undefined ||
@@ -445,8 +451,9 @@ export class VoiceSession {
     live.inputSpans.push({
       start: live.inputMs,
       end: live.inputMs + duration,
-      // Core append timeline, not a precise microphone capture timestamp.
-      at: this.#now() - duration,
+      // The capture time from the page's audio clock, so a delayed frame can't push an onset
+      // past the confirmation guard; arrival time is only a fallback.
+      at: Math.min(capturedAt ?? this.#now(), this.#now()) - duration,
     });
     live.inputMs += duration;
     this.#send(live, {
@@ -495,6 +502,31 @@ export class VoiceSession {
   note(text: string): void {
     const live = this.#live;
     if (live?.ready === true) this.#note(live, text);
+  }
+
+  /**
+   * What Thomas said in his latest speech turn, waiting up to `waitMs` for its transcription,
+   * which can finish after the model has already answered the turn. Undefined when unknown.
+   */
+  async latestUserTurn(waitMs = 2_000): Promise<string | undefined> {
+    const turn = this.#live?.lastTurn;
+    if (turn === undefined) return undefined;
+    if (turn.text === undefined) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        turn.settled,
+        new Promise<void>((resolve) => (timer = setTimeout(resolve, waitMs))),
+      ]);
+      clearTimeout(timer);
+    }
+    return turn.text === "" ? undefined : turn.text;
+  }
+
+  #turnHeard(live: Live, itemId: string, text: string): void {
+    const turn = live.lastTurn;
+    if (turn?.id !== itemId) return;
+    turn.text = text;
+    turn.settle();
   }
 
   /** The page's played position for one audio item (§3). */
@@ -547,8 +579,10 @@ export class VoiceSession {
         }
         this.#serverError(live, event.error.code ?? undefined);
         break;
-      case "input_audio_buffer.speech_started":
+      case "input_audio_buffer.speech_started": {
         this.#touch(live);
+        const settled = Promise.withResolvers<void>();
+        live.lastTurn = { id: event.item_id, settled: settled.promise, settle: settled.resolve };
         live.tools.gate?.speechStarted(
           event.item_id,
           this.#inputOnset(live, event.audio_start_ms ?? undefined),
@@ -559,6 +593,7 @@ export class VoiceSession {
         live.deferred = false;
         this.#bargeIn(live);
         break;
+      }
       case "input_audio_buffer.speech_stopped":
         this.#touch(live);
         live.userSpeaking = false;
@@ -577,10 +612,12 @@ export class VoiceSession {
         this.#touch(live);
         live.spend.addTranscription(event.usage ?? undefined);
         this.#caption(live, event.item_id, "user", event.transcript, true);
+        this.#turnHeard(live, event.item_id, event.transcript);
         live.tools.gate?.transcription(event.item_id, event.transcript);
         break;
       case "conversation.item.input_audio_transcription.failed":
         if (typeof event.item_id === "string") {
+          this.#turnHeard(live, event.item_id, "");
           live.tools.gate?.transcriptionFailed(event.item_id);
         }
         break;

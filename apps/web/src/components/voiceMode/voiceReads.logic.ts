@@ -49,6 +49,8 @@ export interface VoiceMachine {
 
 export interface VoiceQuestion {
   readonly id: string;
+  /** A short label for the question, as T3's card shows it. */
+  readonly header: string;
   readonly text: string;
   readonly options: readonly {
     readonly label: string;
@@ -220,6 +222,7 @@ export function voiceThreadState(projection: OrchestrationV2ThreadProjection): V
             answerable: question.responseCapability !== "not_resumable",
             questions: question.questions.map((entry) => ({
               id: entry.id,
+              header: entry.header,
               text: entry.question,
               options: entry.options.map((option) => ({
                 label: option.label,
@@ -237,4 +240,11 @@ export function voiceThreadState(projection: OrchestrationV2ThreadProjection): V
         ? { pending: { kind: "needs-you-in-app" as const } }
         : {}),
   };
+}
+
+/** Everything an answer depends on: the same request with this signature is the same question. */
+export function questionSignature(state: VoiceThreadState): string | undefined {
+  const pending = state.pending;
+  if (pending?.kind !== "question" || !pending.answerable) return undefined;
+  return JSON.stringify([pending.requestId, pending.questions]);
 }

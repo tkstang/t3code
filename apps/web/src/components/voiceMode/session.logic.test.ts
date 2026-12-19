@@ -334,6 +334,47 @@ describe("the voice session (voice design §1, §3)", () => {
   });
 
   describe("audio", () => {
+    it("waits for the latest turn's transcription, which can land after the model answers", async () => {
+      const h = harness();
+      await h.live();
+      expect(await h.session.latestUserTurn()).toBeUndefined();
+      h.transport.emit({ type: "input_audio_buffer.speech_started", item_id: "u1" });
+      const pending = h.session.latestUserTurn();
+      h.transport.emit({
+        type: "conversation.item.input_audio_transcription.completed",
+        item_id: "u1",
+        transcript: "Undo that.",
+      });
+      expect(await pending).toBe("Undo that.");
+    });
+
+    it("dates a frame by its capture time, so a late delivery can't make speech look later", async () => {
+      let now = 10_000;
+      const h = confirmationHarness({ playback: "page", now: () => now });
+      await h.live();
+      h.propose();
+      h.transport.emit(audioDelta(100));
+      h.transcript();
+      h.done();
+      h.session.played({ id: "a1", ms: 100, drained: true });
+      expect(h.gate.confirming()).toBe(true);
+      // Spoken 100 ms after the drain, but the page delivered the frame 400 ms late.
+      now += 500;
+      expect(h.session.audio(Buffer.alloc(40 * 48), now - 400).accepted).toBe(true);
+      h.transport.emit({
+        type: "input_audio_buffer.speech_started",
+        item_id: "early",
+        audio_start_ms: 0,
+      });
+      h.transport.emit({
+        type: "conversation.item.input_audio_transcription.completed",
+        item_id: "early",
+        transcript: "yes",
+      });
+      await h.gate.settled();
+      expect(h.submitted).toEqual([]);
+    });
+
     it("accepts frames in every live state unless muted, including thinking and confirming", () => {
       const all: VoiceStateName[] = [
         "idle",

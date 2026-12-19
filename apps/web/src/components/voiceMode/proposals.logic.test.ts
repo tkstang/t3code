@@ -28,6 +28,7 @@ const QUESTION: VoiceThreadState = {
     questions: [
       {
         id: "backoff",
+        header: "Backoff",
         text: "Which backoff?",
         options: [
           { label: "Exponential", description: "5 tries", value: "exp" },
@@ -41,6 +42,10 @@ const QUESTION: VoiceThreadState = {
   },
 };
 
+const QUESTION_ONE = (
+  QUESTION.pending as Extract<VoiceThreadState["pending"], { kind: "question" }>
+).questions[0]!;
+
 const TARGET: LaunchTarget = {
   environmentId: "dev",
   projectId: "stoa",
@@ -50,16 +55,21 @@ const TARGET: LaunchTarget = {
     instanceId: ProviderInstanceId.make("claudeAgent"),
     model: "claude-opus-5-5",
   },
+  provider: "Claude Proxy",
   runtimeMode: "full-access",
 };
 
 function context(
-  options: { state?: () => VoiceThreadState; thread?: string } = {},
+  options: {
+    state?: () => VoiceThreadState;
+    thread?: string;
+    items?: readonly VoiceThreadItem[];
+  } = {},
 ): ProposalContext & { readonly handles: HandleTable } {
   const handles = new HandleTable();
   handles.handle(ITEM.key);
   const reads: VoiceReads = {
-    items: () => [ITEM],
+    items: () => options.items ?? [ITEM],
     machines: () => [],
     read: async () => options.state?.() ?? QUESTION,
     search: async () => [],
@@ -165,7 +175,7 @@ describe("propose_action", () => {
         prompt: "Index backlinks",
       }),
     ).toBe(
-      "Start a new thread on Dev in Stoa, with claude-opus-5-5 in full-access, prompt: 'Index backlinks'. Okay to proceed?",
+      "Start a new thread on Dev in Stoa, with claude-opus-5-5 on Claude Proxy in full-access, prompt: 'Index backlinks'. Okay to proceed?",
     );
     const skill = await buildProposal(
       {
@@ -182,8 +192,8 @@ describe("propose_action", () => {
       proposal: {
         request: { kind: "launch", prompt: "/debrief the three Stoa threads active since 9 AM" },
         readBack:
-          "Start a new thread on Dev in Stoa, with claude-opus-5-5 in full-access, prompt: '/debrief the three Stoa threads active since 9 AM'. Okay to proceed?",
-        launch: { provider: "claudeAgent", model: "claude-opus-5-5", runtimeMode: "full-access" },
+          "Start a new thread on Dev in Stoa, with claude-opus-5-5 on Claude Proxy in full-access, prompt: '/debrief the three Stoa threads active since 9 AM'. Okay to proceed?",
+        launch: { provider: "Claude Proxy", model: "claude-opus-5-5", runtimeMode: "full-access" },
       },
     });
     expect(
@@ -192,5 +202,107 @@ describe("propose_action", () => {
     expect(
       await readBack({ action: "launch", machine: "laptop", project: "stoa", prompt: "x" }),
     ).toBe("machine-not-found");
+  });
+
+  it("names each question in order when several are answered, whatever order the model gave", async () => {
+    const two: VoiceThreadState = {
+      ...QUESTION,
+      pending: {
+        kind: "question",
+        requestId: "req-2",
+        answerable: true,
+        questions: [
+          { ...QUESTION_ONE, id: "q1", header: "Deploy now" },
+          { ...QUESTION_ONE, id: "q2", header: "Notify team" },
+        ],
+      },
+    };
+    const built = await buildProposal(
+      {
+        action: "answer",
+        thread: "t1",
+        answers: [
+          { question: 2, options: ["Exponential"] },
+          { question: 1, options: ["Linear"] },
+        ],
+      },
+      context({ state: () => two }),
+    );
+    expect(built).toMatchObject({
+      ok: true,
+      proposal: {
+        request: { answers: { q1: "Linear", q2: "exp" } },
+        readBack:
+          "Answer question 1, Deploy now: 'Linear', then question 2, Notify team: 'Exponential' on Retry webhook deliveries, on Studio. Okay to proceed?",
+      },
+    });
+  });
+
+  it("voids an answer when a choice's value changed under the same question ids", async () => {
+    let state = QUESTION;
+    const ctx = context({ state: () => state });
+    const built = await buildProposal(
+      { action: "answer", thread: "t1", answers: [{ options: [1] }] },
+      ctx,
+    );
+    state = {
+      ...QUESTION,
+      pending: {
+        ...(QUESTION.pending as Extract<VoiceThreadState["pending"], { kind: "question" }>),
+        questions: [
+          {
+            ...QUESTION_ONE,
+            options: [{ label: "Exponential", description: "5 tries", value: "exp-fast" }],
+          },
+        ],
+      },
+    };
+    expect(built.ok && (await built.proposal.stillValid?.())).toBe(false);
+  });
+
+  it("refuses a prompt that would run a skill outside the allowlist", async () => {
+    for (const prompt of ["Please run $deploy now", "/deploy the service"]) {
+      expect(await readBack({ action: "launch", machine: "dev", project: "stoa", prompt })).toBe(
+        "prompt-names-a-skill",
+      );
+    }
+    expect(
+      await readBack({
+        action: "run-skill",
+        machine: "dev",
+        project: "stoa",
+        skill: "debrief",
+        arguments: "then /deploy",
+      }),
+    ).toBe("prompt-names-a-skill");
+    expect(
+      await readBack({ action: "launch", machine: "dev", project: "stoa", prompt: "Costs $20k" }),
+    ).toContain("Start a new thread");
+  });
+
+  it("names the project when another thread on the machine has the same title, else refuses", async () => {
+    const twin = { ...ITEM, key: "studio:other", threadId: "other" };
+    expect(
+      await readBack(
+        { action: "settle", thread: "t1" },
+        context({
+          items: [
+            { ...ITEM, project: "api" },
+            { ...twin, project: "web" },
+          ],
+        }),
+      ),
+    ).toBe("Settle Retry webhook deliveries in api, on Studio. Okay to proceed?");
+    expect(
+      await readBack(
+        { action: "settle", thread: "t1" },
+        context({
+          items: [
+            { ...ITEM, project: "api" },
+            { ...twin, project: "api" },
+          ],
+        }),
+      ),
+    ).toBe("target-ambiguous");
   });
 });

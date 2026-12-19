@@ -17,8 +17,11 @@ export interface VoiceAudio {
 
 interface AudioOptions {
   readonly signal: AbortSignal;
-  /** Each 40 ms microphone frame, PCM16 LE mono 24 kHz. */
-  readonly frame: (pcm: Uint8Array) => void;
+  /**
+   * Each 40 ms microphone frame, PCM16 LE mono 24 kHz, with when its last sample was captured
+   * (epoch ms, from the audio clock, so a busy main thread can't make it look later).
+   */
+  readonly frame: (pcm: Uint8Array, capturedAt: number) => void;
   readonly played: (report: PlayedReport) => void;
   readonly level?: (value: number, source: "input" | "output") => void;
 }
@@ -58,13 +61,18 @@ export async function startVoiceAudio(options: AudioOptions): Promise<VoiceAudio
     signal.throwIfAborted();
 
     const capture = new AudioWorkletNode(audio, "t3-voice-mode-capture", { channelCount: 1 });
-    capture.port.onmessage = ({ data }: MessageEvent<unknown>) => {
+    capture.port.onmessage = ({ data }: MessageEvent<{ pcm?: unknown; endMs?: unknown }>) => {
       if (stopped || muted) return;
-      if (!(data instanceof Uint8Array) || data.byteLength < 2 || data.byteLength % 2 !== 0) return;
-      options.frame(data);
-      const pcm = new DataView(data.buffer, data.byteOffset, data.byteLength);
+      const frame = data.pcm;
+      if (!(frame instanceof Uint8Array) || frame.byteLength < 2 || frame.byteLength % 2 !== 0)
+        return;
+      // How far the audio clock has run past the frame's end is how long it waited to get here.
+      const waited =
+        typeof data.endMs === "number" ? Math.max(0, audio.currentTime * 1000 - data.endMs) : 0;
+      options.frame(frame, Date.now() - waited);
+      const pcm = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
       let peak = 0;
-      for (let at = 0; at < data.byteLength; at += 2)
+      for (let at = 0; at < frame.byteLength; at += 2)
         peak = Math.max(peak, Math.abs(pcm.getInt16(at, true)) / 32768);
       options.level?.(peak, "input");
     };

@@ -3,6 +3,8 @@
 // nothing here sends anything. See fork/features/voice.md.
 import type { ModelSelection, RuntimeMode } from "@t3tools/contracts";
 
+import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
+
 import { field } from "./fields.logic";
 import type { GateProposal } from "./gate.logic";
 import type { HandleTable } from "./handles.logic";
@@ -16,7 +18,7 @@ import {
 } from "./intents.logic";
 import { READ_BACK_CLOSING } from "./readback.logic";
 import { isToolError, itemOfHandle, objectArgs } from "./readTools.logic";
-import type { VoiceReads } from "./voiceReads.logic";
+import { questionSignature, type VoiceReads } from "./voiceReads.logic";
 import { SNOOZE_PRESETS, type SnoozePreset } from "./window.logic";
 
 export const PROPOSE_ACTIONS = [
@@ -58,6 +60,8 @@ export interface LaunchTarget {
   readonly machine: string;
   readonly project: string;
   readonly modelSelection: ModelSelection;
+  /** The provider instance's name, spoken so two instances of one model can't be confused. */
+  readonly provider: string;
   readonly runtimeMode: RuntimeMode;
 }
 
@@ -125,7 +129,23 @@ async function threadProposal(
     return { ok: false, code: "other-thread" };
   }
   const target = { environmentId: item.environmentId, threadId: item.threadId };
-  const title = field("title", item.title);
+  // The read-back must name one thread: a title another thread on the machine shares adds the
+  // project, and one still shared is refused.
+  const twins = context.reads
+    .items()
+    .filter(
+      (other) =>
+        other.key !== item.key &&
+        other.machine === item.machine &&
+        fold(other.title) === fold(item.title),
+    );
+  if (twins.some((other) => item.project === undefined || other.project === item.project)) {
+    return { ok: false, code: "target-ambiguous" };
+  }
+  const title =
+    twins.length > 0 && item.project !== undefined
+      ? `${field("title", item.title)} in ${field("project", item.project)}`
+      : field("title", item.title);
   const machine = field("machine", item.machine);
   const selectedKey = item.key;
   const proposal = (request: VoiceActRequest, readBack: string, extra = {}): ProposalResult => ({
@@ -209,35 +229,41 @@ async function answerProposal(
   const built = answerValues(pending.questions, answers);
   if (!built.ok) return built;
   // Free text was checked unchanged by masking (`textRefusal`), so it is read as it is sent.
+  // With several questions, each choice names its question, in question order.
+  const several = pending.questions.length > 1;
   const chosen = built.value.words
-    .map((words) =>
-      quoted(
+    .map((words) => {
+      const said = quoted(
         "text" in words
           ? words.text
           : words.labels.map((label) => field("optionLabel", label)).join(", "),
         false,
-      ),
-    )
+      );
+      return several
+        ? `question ${words.index + 1}, ${field("optionLabel", words.question.header)}: ${said}`
+        : said;
+    })
     .join(", then ");
   const { requestId } = pending;
-  const questionIds = pending.questions.map((question) => question.id).join("\n");
+  const signature = questionSignature(state);
+  if (signature === undefined) return { ok: false, code: "question-not-resumable" };
   return {
     ok: true,
     proposal: {
       action: "answer",
-      request: { kind: "answer", target: thread.target, requestId, answers: built.value.values },
+      request: {
+        kind: "answer",
+        target: thread.target,
+        requestId,
+        signature,
+        answers: built.value.values,
+      },
       readBack: closed(`Answer ${chosen} on ${thread.title}, on ${thread.machine}.`),
       selectedKey: thread.selectedKey,
-      // The same request, with the same questions, must still be pending when Thomas confirms.
+      // The same request, with the same questions and choices, must still be pending.
       stillValid: async () => {
         const now = await context.reads.read(environmentId, threadId).catch(() => undefined);
-        return (
-          typeof now === "object" &&
-          now.pending?.kind === "question" &&
-          now.pending.requestId === requestId &&
-          now.pending.answerable &&
-          now.pending.questions.map((question) => question.id).join("\n") === questionIds
-        );
+        return typeof now === "object" && questionSignature(now) === signature;
       },
     },
   };
@@ -289,6 +315,8 @@ async function launchProposal(
   let prompt: string;
   if (action === "launch") {
     if (typeof args.prompt !== "string") return { ok: false, code: "input-invalid" };
+    // A prompt that names a skill would run it outside the allowlist.
+    if (namesASkill(args.prompt)) return { ok: false, code: "prompt-names-a-skill" };
     prompt = args.prompt;
   } else {
     const skill = skillPrompt(args, context.skills);
@@ -316,10 +344,10 @@ async function launchProposal(
       },
       // Decision V4: a skill run reads back its full prompt, as any launch does.
       readBack: closed(
-        `Start a new thread on ${field("machine", target.machine)} in ${field("project", target.project)}, with ${model} in ${runtimeMode}, prompt: ${quoted(prompt)}`,
+        `Start a new thread on ${field("machine", target.machine)} in ${field("project", target.project)}, with ${model} on ${field("title", target.provider)} in ${runtimeMode}, prompt: ${quoted(prompt)}`,
       ),
       launch: {
-        provider: field("title", target.modelSelection.instanceId),
+        provider: field("title", target.provider),
         model,
         runtimeMode,
       },
@@ -346,6 +374,8 @@ function skillPrompt(
   // The prompt invokes the skill by its name, so it must be a plain one.
   if (!/^[\w.-]+$/u.test(skill)) return { code: "skill-name-invalid" };
   const trimmed = typeof extra === "string" ? extra.trim() : "";
+  // Only the allowed skill runs: arguments naming another would run it too.
+  if (namesASkill(trimmed)) return { code: "prompt-names-a-skill" };
   return { prompt: trimmed === "" ? `/${skill}` : `/${skill} ${trimmed}` };
 }
 
@@ -357,4 +387,16 @@ function quoted(text: string, end = true): string {
 
 function closed(sentence: string): string {
   return `${sentence} ${READ_BACK_CLOSING}`;
+}
+
+/** A `$skill` mention, as T3 dispatches it, or a `/skill` command token. */
+export function namesASkill(text: string): boolean {
+  return (
+    !text.matchAll(SKILL_MENTION_PATTERN).next().done ||
+    /(?:^|\s)\/[a-z][\w:.-]*(?=$|\s|[.,;:!?)])/iu.test(text)
+  );
+}
+
+function fold(text: string): string {
+  return text.trim().replace(/\s+/gu, " ").toLowerCase();
 }

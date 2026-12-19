@@ -215,6 +215,30 @@ describe("ReadBackGate", () => {
     expect(notes).toEqual(["Not confirmed (transcription-failed); nothing was queued."]);
   });
 
+  it("refuses a non-echo turn inside the guard, so a later yes can't confirm", async () => {
+    const { gate, submitted, notes, readBack, advance } = setup();
+    readBack();
+    await advance(100);
+    gate.speechStarted("early", 1_100);
+    gate.transcription("early", "no wait");
+    expect(notes.at(-1)).toContain("spoke-too-soon");
+    expect(gate.open()).toBe(false);
+    await advance(1_000);
+    gate.speechStarted("late", 2_100);
+    gate.transcription("late", "yes");
+    await gate.settled();
+    expect(submitted).toEqual([]);
+  });
+
+  it("keeps the proposal open when the early turn is echo of the read-back", async () => {
+    const { gate, readBack, advance } = setup();
+    readBack();
+    await advance(100);
+    gate.speechStarted("echo", 1_100);
+    gate.transcription("echo", "okay to proceed");
+    expect(gate.open()).toBe(true);
+  });
+
   it("says an act whose delivery is unknown wasn't refused, and never resubmits it", async () => {
     let now = 1_000;
     let calls = 0;

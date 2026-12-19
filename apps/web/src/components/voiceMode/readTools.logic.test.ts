@@ -149,6 +149,7 @@ describe("get_thread_status", () => {
       questions: [
         {
           id: "backoff",
+          header: "Backoff",
           required: true,
           text: "Which backoff?",
           options: [{ label: "Exponential", description: "5 tries" }],
@@ -323,7 +324,8 @@ describe("the tool host", () => {
     });
   });
 
-  it("proposes through the gate when acting, and refuses undo while a read-back is open", async () => {
+  it("proposes through the gate when acting, and undoes only when Thomas's own words ask", async () => {
+    let turn: string | undefined = "settle the webhook one";
     const submitted: VoiceActRequest[] = [];
     const gate = new ReadBackGate<VoiceActRequest>({
       submitConfirmed: async (request) => {
@@ -338,7 +340,8 @@ describe("the tool host", () => {
       timeZone: () => LA,
       acting: {
         gate,
-        undo: async () => ({ error: "nothing-to-undo" }),
+        undo: async () => ({ undone: "settle", sent: true }),
+        lastUserTurn: async () => turn,
         launchTarget: async () => ({ code: "machine-not-found" }),
         skills: () => [],
       },
@@ -351,5 +354,9 @@ describe("the tool host", () => {
     ).toEqual({ proposal: "p1", readBack: "Settle Retry webhooks, on Studio. Okay to proceed?" });
     expect(await host.call("cancel_last_action", "")).toEqual({ error: "read-back-open" });
     expect(submitted).toEqual([]);
+    gate.cancel();
+    expect(await host.call("cancel_last_action", "")).toEqual({ error: "undo-not-asked" });
+    turn = "Actually, undo that.";
+    expect(await host.call("cancel_last_action", "")).toEqual({ undone: "settle", sent: true });
   });
 });

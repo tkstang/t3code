@@ -35,7 +35,9 @@ export type ActState =
   | "cancelled"
   | "refused"
   | "unknown"
-  | "undone";
+  | "undone"
+  /** Its reversal was sent, but whether T3 received it is unknown. */
+  | "undo-unknown";
 
 export interface ActView {
   readonly id: number;
@@ -61,6 +63,8 @@ export type UndoResult =
 
 interface Act {
   readonly id: number;
+  /** The session that confirmed it; voice undo reaches only its own session's acts. */
+  readonly owner: object | undefined;
   readonly request: VoiceActRequest;
   readonly label: string;
   state: ActState;
@@ -108,10 +112,15 @@ export class VoiceActs implements GateSubmitter<VoiceActRequest> {
     }));
   }
 
-  async submitConfirmed(request: VoiceActRequest) {
+  /** A submitter for one session's gate: its acts are the ones its voice undo can reach. */
+  forSession(owner: object): GateSubmitter<VoiceActRequest> {
+    return { submitConfirmed: (request) => this.submitConfirmed(request, owner) };
+  }
+
+  async submitConfirmed(request: VoiceActRequest, owner?: object) {
     const refusal = this.#sender.refusal(request);
     if (refusal !== undefined) return { ok: false as const, code: refusal };
-    const act = this.#add(request);
+    const act = this.#add(request, owner);
     if (HELD.has(request.kind)) {
       const delay = this.#options.delayMs ?? UNDO_DELAY_MS;
       act.state = "waiting";
@@ -134,10 +143,14 @@ export class VoiceActs implements GateSubmitter<VoiceActRequest> {
       : { ok: "unknown" as const, kind: request.kind };
   }
 
-  /** The last act: cancelled in its undo window, or reversed by the opposite command. */
-  async undo(): Promise<UndoResult> {
+  /**
+   * The last act: cancelled in its undo window, or reversed by the opposite command. With an
+   * owner (voice undo), only that session's last act; the panel's Undo passes none.
+   */
+  async undo(owner?: object): Promise<UndoResult> {
     const act = this.#acts.at(-1);
-    if (act === undefined) return { error: "nothing-to-undo" };
+    if (act === undefined || (owner !== undefined && act.owner !== owner))
+      return { error: "nothing-to-undo" };
     if (act.state === "waiting") {
       clearTimeout(act.timer);
       act.state = "cancelled";
@@ -154,16 +167,24 @@ export class VoiceActs implements GateSubmitter<VoiceActRequest> {
     act.state = "sending";
     this.#options.changed();
     const result = await this.#send(reverse);
-    // Whatever happened, the act itself was sent; only a confirmed reversal marks it undone.
-    act.state = result.outcome === "sent" ? "undone" : "sent";
+    // Only a confirmed reversal marks it undone. An unknown one may have reached T3, so it is
+    // never offered again; a refused one leaves the act as sent.
+    act.state =
+      result.outcome === "sent" ? "undone" : result.outcome === "unknown" ? "undo-unknown" : "sent";
     this.#options.changed();
     if (result.outcome === "sent") return { undone: act.request.kind, sent: true };
     return { error: result.outcome === "refused" ? "undo-refused" : "undo-unknown" };
   }
 
-  #add(request: VoiceActRequest): Act {
+  #add(request: VoiceActRequest, owner: object | undefined): Act {
     this.#sequence += 1;
-    const act: Act = { id: this.#sequence, request, label: this.#label(request), state: "sending" };
+    const act: Act = {
+      id: this.#sequence,
+      owner,
+      request,
+      label: this.#label(request),
+      state: "sending",
+    };
     this.#acts = [...this.#acts.slice(-(KEPT - 1)), act];
     return act;
   }

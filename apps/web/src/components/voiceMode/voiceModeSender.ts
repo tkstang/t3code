@@ -21,6 +21,8 @@ import { startComposerTurn, threadEnvironment } from "../../state/threads";
 import { threadTriagePermitted } from "../../state/use-orchestration-command";
 import type { ActSender, SendResult } from "./acts.logic";
 import type { VoiceActRequest } from "./intents.logic";
+import { voiceModeReads } from "./voiceModeReads";
+import { questionSignature } from "./voiceReads.logic";
 import { snoozeInstant } from "./window.logic";
 
 const TRIAGE: ReadonlySet<VoiceActRequest["kind"]> = new Set([
@@ -98,6 +100,10 @@ export const voiceModeSender: ActSender = {
     const threadId = request.target.threadId as ThreadId;
     switch (request.kind) {
       case "answer": {
+        // Read once more after the undo delay: a changed question is refused, never answered.
+        const now = await voiceModeReads.read(environmentId, threadId);
+        if (typeof now === "string" || questionSignature(now) !== request.signature)
+          return { outcome: "refused", code: "question-changed" };
         const answers: Record<string, string | string[]> = {};
         for (const [id, value] of Object.entries(request.answers))
           answers[id] = typeof value === "string" ? value : [...value];

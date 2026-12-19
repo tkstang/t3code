@@ -1,6 +1,6 @@
 // Custom (tkstang/voice): ported from Switchboard src/core/voice/gate.ts at 782442c. A safety
 // boundary: changes here need a cross-model review. See fork/features/voice.md.
-import { confirms, saysReadBack } from "./readback.logic";
+import { confirms, isAffirmative, isEcho, saysReadBack } from "./readback.logic";
 
 /**
  * The confirmation gate: a proposal is queued only after the model has spoken the page's read-back
@@ -28,7 +28,9 @@ export type GateRefusal =
   | "cancelled"
   | "transcription-failed"
   | "question-changed"
-  | "speech-onset-unknown";
+  | "speech-onset-unknown"
+  /** Thomas spoke inside the guard, and it wasn't echo of the read-back. */
+  | "spoke-too-soon";
 
 /** A proposal as the gate holds it: the exact request, and its page-written read-back. */
 export interface GateProposal<R> {
@@ -285,6 +287,18 @@ export class ReadBackGate<R> {
   /** An input turn's completed transcription. */
   transcription(itemId: string, text: string): void {
     if (this.#ignored.delete(itemId)) {
+      // Inside the guard nothing confirms. An early yes or echo of the read-back is ignored; any
+      // other words refuse, so an early "no" can't be outlived by a later yes.
+      const armed = this.#open;
+      if (
+        armed !== undefined &&
+        armed.turn === undefined &&
+        text.trim() !== "" &&
+        !isAffirmative(text) &&
+        !isEcho(text, armed.proposal.readBack)
+      ) {
+        this.#refuse("spoke-too-soon");
+      }
       return;
     }
     const open = this.#open;

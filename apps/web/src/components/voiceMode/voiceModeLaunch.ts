@@ -76,6 +76,9 @@ export async function resolveLaunchTarget(
     machine: machine.label,
     project: project.title,
     modelSelection: selection,
+    provider:
+      providers.find((entry) => entry.instanceId === selection.instanceId)?.displayName ??
+      selection.instanceId,
     runtimeMode: resolved.defaultRuntimeMode,
   };
 }

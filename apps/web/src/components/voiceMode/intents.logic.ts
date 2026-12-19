@@ -22,6 +22,8 @@ export type VoiceActRequest =
       readonly kind: "answer";
       readonly target: ThreadTarget;
       readonly requestId: string;
+      /** The question set as read back (`questionSignature`); re-checked just before sending. */
+      readonly signature: string;
       /** By question id: an option's value or label, several for a multi-select, or free text. */
       readonly answers: Readonly<Record<string, string | readonly string[]>>;
     }
@@ -55,7 +57,10 @@ export interface VoiceAnswer {
 }
 
 /** Option labels are bounded and redacted for the read-back; free text is read in full. */
-export type AnswerWords = { readonly labels: readonly string[] } | { readonly text: string };
+export type AnswerWords = { readonly question: VoiceQuestion; readonly index: number } & (
+  | { readonly labels: readonly string[] }
+  | { readonly text: string }
+);
 
 export type IntentResult<T> =
   | { readonly ok: true; readonly value: T }
@@ -103,10 +108,16 @@ export function answerValues(
     if (chosen.length === 0 && text === "") continue;
     const sent = chosen.map((option) => option.value ?? option.label);
     values[question.id] = text !== "" ? text : question.multiSelect ? sent : (sent[0] ?? "");
-    words.push(text !== "" ? { text } : { labels: chosen.map((option) => option.label) });
+    const index = questions.indexOf(question);
+    words.push(
+      text !== ""
+        ? { question, index, text }
+        : { question, index, labels: chosen.map((option) => option.label) },
+    );
   }
   if (Object.keys(values).length === 0) return { ok: false, code: "answer-empty" };
-  return { ok: true, value: { values, words } };
+  // In question order, whatever order the model gave them in.
+  return { ok: true, value: { values, words: words.toSorted((a, b) => a.index - b.index) } };
 }
 
 /**

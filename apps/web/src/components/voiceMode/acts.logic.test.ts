@@ -89,4 +89,16 @@ describe("voice acts (decision V3)", () => {
     expect(await acts.submitConfirmed(REPLY)).toEqual({ ok: false, code: "not-permitted" });
     expect(sent).toEqual([]);
   });
+
+  it("lets a session's voice undo reach only its own act, and never offers an uncertain reversal again", async () => {
+    const { acts, sent } = setup([{ outcome: "sent" }, { outcome: "unknown" }]);
+    const earlier = {};
+    const later = {};
+    await acts.forSession(earlier).submitConfirmed(SETTLE);
+    expect(await acts.undo(later)).toEqual({ error: "nothing-to-undo" });
+    expect(await acts.undo(earlier)).toEqual({ error: "undo-unknown" });
+    expect(acts.views()).toMatchObject([{ state: "undo-unknown", undoable: false }]);
+    expect(await acts.undo()).toEqual({ error: "nothing-to-undo" });
+    expect(sent).toEqual([SETTLE, { kind: "unsettle", target: TARGET }]);
+  });
 });

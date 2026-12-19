@@ -147,6 +147,14 @@ const FOCUS: RealtimeTool = {
   },
 };
 
+const UNDO_WORDS =
+  /\b(undo|cancel|revert|reverse|take (it|that) back|don'?t send|stop (it|that))\b/iu;
+
+/** Whether Thomas's turn asks to undo: the model's reading of it is never enough. */
+export function asksToUndo(turn: string | undefined): boolean {
+  return turn !== undefined && UNDO_WORDS.test(turn);
+}
+
 const NO_ARGS = { type: "object", properties: {}, additionalProperties: false };
 
 function proposeTool(threadMode: boolean): RealtimeTool {
@@ -207,6 +215,8 @@ const CANCEL: RealtimeTool = {
 export interface ToolHostActing {
   readonly gate: ReadBackGate<VoiceActRequest>;
   readonly undo: () => Promise<UndoResult>;
+  /** What Thomas said in his latest turn, once transcribed. */
+  readonly lastUserTurn: () => Promise<string | undefined>;
   readonly launchTarget: ProposalContext["launchTarget"];
   readonly skills: () => readonly string[];
 }
@@ -275,6 +285,8 @@ export function createToolHost(options: ToolHostOptions): VoiceTools & {
         // Undo can't reinterpret a proposal's own turn or race its confirmation.
         const refused = acting.gate.undoRefusal();
         if (refused !== undefined) return { error: refused };
+        // The model's call alone never undoes: Thomas's own latest words must ask for it.
+        if (!asksToUndo(await acting.lastUserTurn())) return { error: "undo-not-asked" };
         return acting.undo();
       }
       default:

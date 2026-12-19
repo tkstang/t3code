@@ -117,10 +117,13 @@ const acts = new VoiceActs(voiceModeSender, actLabel, {
 
 function tools(handles: HandleTable): VoiceTools {
   const thread = startThread;
+  // This session's acts: the only ones its voice undo can reach.
+  const owner = {};
   return createToolHost({
     acting: {
-      gate: new ReadBackGate(acts),
-      undo: () => acts.undo(),
+      gate: new ReadBackGate(acts.forSession(owner)),
+      undo: () => acts.undo(owner),
+      lastUserTurn: () => session.latestUserTurn(),
       launchTarget: (machine, project) =>
         resolveLaunchTarget(voiceModeReads.machines(), machine, project),
       skills: () => readVoiceModeSettings().skills,
@@ -161,7 +164,7 @@ const session = new VoiceSession({
     try {
       audio = await startVoiceAudio({
         signal: controller.signal,
-        frame: (pcm) => session.audio(pcm),
+        frame: (pcm, capturedAt) => session.audio(pcm, capturedAt),
         played: (report) => session.played(report),
         level: (level, source) => {
           const speaking = view.state.state === "speaking";
@@ -266,6 +269,10 @@ export const voiceMode = {
     if ("undone" in result)
       session.note(
         `Thomas undid the ${result.undone} with the Undo button${result.sent ? "; it was reversed" : "; it was never sent"}. Acknowledge briefly.`,
+      );
+    else if (result.error === "undo-unknown")
+      session.note(
+        "Thomas pressed Undo; the reversal was sent, but it's unknown whether T3 received it. Tell him to check in T3; it won't be sent again.",
       );
   },
 };
