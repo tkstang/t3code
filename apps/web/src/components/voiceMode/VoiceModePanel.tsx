@@ -229,22 +229,21 @@ export function VoiceModePanel() {
       ) : (
         <>
           {captions.length > 0 ? (
-            // Reversed, so the scroll position stays on the newest caption as captions grow.
-            <div
-              className="-mx-1 flex min-h-0 flex-col-reverse gap-1.5 overflow-y-auto px-1"
-              aria-label="Voice captions"
-              aria-live="polite"
-            >
-              {captions.toReversed().map((caption) => (
-                <div key={caption.id} className="flex gap-2">
-                  <span className="w-10 shrink-0 text-muted-foreground text-xs leading-5">
-                    {caption.role === "user" ? "You" : "Voice"}
-                  </span>
-                  <span className={cn("min-w-0 break-words", !caption.final && "opacity-70")}>
-                    {caption.text}
-                  </span>
-                </div>
-              ))}
+            // A reversed scroller keeps the newest caption in view as captions grow; the inner list
+            // keeps reading order.
+            <div className="-mx-1 flex min-h-0 flex-col-reverse overflow-y-auto px-1">
+              <div className="flex flex-col gap-1.5" aria-label="Voice captions" aria-live="polite">
+                {captions.map((caption) => (
+                  <div key={caption.id} className="flex gap-2">
+                    <span className="w-10 shrink-0 text-muted-foreground text-xs leading-5">
+                      {caption.role === "user" ? "You" : "Voice"}
+                    </span>
+                    <span className={cn("min-w-0 break-words", !caption.final && "opacity-70")}>
+                      {caption.text}
+                    </span>
+                  </div>
+                ))}
+              </div>
             </div>
           ) : null}
           {state.lines?.map((line) => (
