@@ -592,7 +592,15 @@ export class VoiceSession {
         live.tools.gate?.speechStarted(
           event.item_id,
           this.#inputOnset(live, event.audio_start_ms ?? undefined, "at"),
-          this.#inputOnset(live, event.audio_start_ms ?? undefined, "late"),
+          // Past VAD's prefix padding on the appended-audio timeline, not in wall time: muted
+          // frames never join it, so the padding could otherwise reach back before a mute.
+          this.#inputOnset(
+            live,
+            event.audio_start_ms == null
+              ? undefined
+              : event.audio_start_ms + SERVER_VAD.prefix_padding_ms,
+            "late",
+          ) ?? (event.audio_start_ms == null ? undefined : this.#now()),
         );
         live.awaitingTurn = false;
         live.userSpeaking = true;

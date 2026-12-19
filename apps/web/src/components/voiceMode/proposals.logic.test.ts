@@ -513,6 +513,7 @@ describe("propose_action", () => {
     expect(machineLeadsClash("Studio", "Studio in QA")).toBe(true);
     expect(machineLeadsClash("Studio in QA", "studio")).toBe(true);
     expect(machineLeadsClash("Studio", "studio")).toBe(true);
+    expect(machineLeadsClash("Studio", "Studio In")).toBe(true);
     expect(machineLeadsClash("Studio", "Studio Mini")).toBe(false);
   });
 });

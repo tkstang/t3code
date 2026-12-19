@@ -513,5 +513,7 @@ export function namesASkill(text: string): boolean {
 export function machineLeadsClash(mine: string, theirs: string): boolean {
   const a = normalizeSpoken(field("machine", mine));
   const b = normalizeSpoken(field("machine", theirs));
-  return a === b || b.startsWith(`${a} in `) || a.startsWith(`${b} in `);
+  // "in" may also end the longer name ("Studio In" + "Web" vs "Studio" + "In Web").
+  const runsInto = (x: string, y: string) => y === `${x} in` || y.startsWith(`${x} in `);
+  return a === b || runsInto(a, b) || runsInto(b, a);
 }

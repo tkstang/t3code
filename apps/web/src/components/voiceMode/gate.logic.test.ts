@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import {
   CONFIRM_GUARD_MS,
   CONFIRM_TIMEOUT_MS,
-  EARLY_TURN_WAIT_MS,
   READ_BACK_FAILED,
   ReadBackGate,
   type GateProposal,
@@ -163,54 +162,6 @@ describe("ReadBackGate", () => {
     expect(notes.at(-1)).toContain("spoke-too-soon");
   });
 
-  it("holds a yes transcribed before an early turn, then refuses if the early turn was a no", async () => {
-    const { gate, submitted, notes, readBack, advance } = setup();
-    readBack();
-    await advance(100);
-    gate.speechStarted("early", 1_100);
-    await advance(900);
-    gate.speechStarted("late", 2_000);
-    gate.transcription("late", "yes");
-    await gate.settled();
-    expect(submitted).toEqual([]);
-    gate.transcription("early", "no wait");
-    await gate.settled();
-    expect(submitted).toEqual([]);
-    expect(notes.at(-1)).toContain("spoke-too-soon");
-  });
-
-  it("releases a held yes once the early turn proves to be echo, and refuses an unheard one", async () => {
-    const echo = setup();
-    echo.readBack();
-    await echo.advance(100);
-    echo.gate.speechStarted("early", 1_100);
-    await echo.advance(900);
-    echo.gate.speechStarted("late", 2_000);
-    echo.gate.transcription("late", "yes");
-    echo.gate.transcription("early", "okay to proceed");
-    await echo.gate.settled();
-    expect(echo.submitted).toEqual([SETTLE]);
-
-    const unheard = setup();
-    unheard.readBack();
-    await unheard.advance(100);
-    unheard.gate.speechStarted("early", 1_100);
-    await unheard.advance(900);
-    unheard.gate.speechStarted("late", 2_000);
-    unheard.gate.transcription("late", "yes");
-    await unheard.advance(EARLY_TURN_WAIT_MS);
-    await unheard.gate.settled();
-    expect(unheard.submitted).toEqual([]);
-    expect(unheard.notes.at(-1)).toContain("early-turn-unheard");
-
-    const failed = setup();
-    failed.readBack();
-    await failed.advance(100);
-    failed.gate.speechStarted("early", 1_100);
-    failed.gate.transcriptionFailed("early");
-    expect(failed.gate.open()).toBe(false);
-  });
-
   it("refuses a yes spoken past the deadline even when the expiry timer hasn't run", () => {
     const { gate, submitted, notes, readBack } = setup();
     readBack();
@@ -239,20 +190,6 @@ describe("ReadBackGate", () => {
     gate.transcription("late", "yes");
     expect(submitted).toEqual([]);
     expect(notes.at(-1)).toContain("expired");
-  });
-
-  it("refuses a held yes when the early turn's transcript comes back blank", async () => {
-    const { gate, submitted, notes, readBack, advance } = setup();
-    readBack();
-    await advance(100);
-    gate.speechStarted("early", 1_100);
-    await advance(900);
-    gate.speechStarted("late", 2_000);
-    gate.transcription("late", "yes");
-    gate.transcription("early", "");
-    await gate.settled();
-    expect(submitted).toEqual([]);
-    expect(notes.at(-1)).toContain("spoke-too-soon");
   });
 
   it("spends the second turn that refused a bound yes, so it can't authorize an undo", async () => {
@@ -369,15 +306,6 @@ describe("ReadBackGate", () => {
     gate.transcription("late", "yes");
     await gate.settled();
     expect(submitted).toEqual([]);
-  });
-
-  it("keeps the proposal open when the early turn is echo of the read-back", async () => {
-    const { gate, readBack, advance } = setup();
-    readBack();
-    await advance(100);
-    gate.speechStarted("echo", 1_100);
-    gate.transcription("echo", "okay to proceed");
-    expect(gate.open()).toBe(true);
   });
 
   it("says an act whose delivery is unknown wasn't refused, and never resubmits it", async () => {

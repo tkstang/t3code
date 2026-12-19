@@ -845,7 +845,7 @@ describe("the voice session (voice design §1, §3)", () => {
   });
 
   describe("confirmation speech onset on the appended-input timeline", () => {
-    it("rejects early onset delivered late and accepts a later padded onset across mute and dropped frames", async () => {
+    it("refuses an early onset even when VAD delivers it late", async () => {
       let now = 1_000;
       const h = confirmationHarness({ playback: "page", now: () => now });
       await h.live();
@@ -858,11 +858,9 @@ describe("the voice session (voice design §1, §3)", () => {
       h.done();
       now = 1_100;
       h.session.played({ id: "a1", ms: 100, drained: true });
-      // A second frame spans 1380–1420: padded start 1390 is inside
-      // the 300 ms guard after the 1100 ms drain.
       now = 1_420;
       h.session.audio(Buffer.alloc(40 * 48));
-      // Onset in that first frame is early despite late VAD delivery.
+      // Onset in the first frame is early despite late VAD delivery: refused at once.
       now = 2_000;
       h.transport.emit({
         type: "input_audio_buffer.speech_started",
@@ -872,35 +870,35 @@ describe("the voice session (voice design §1, §3)", () => {
       h.transport.emit({
         type: "conversation.item.input_audio_transcription.completed",
         item_id: "early",
-        // Echo of the read-back's closing: an early turn that doesn't refuse.
-        transcript: "okay to proceed",
+        transcript: "yes",
       });
       await h.gate.settled();
       expect(h.submitted).toEqual([]);
-      expect(h.gate.confirming()).toBe(true);
-      h.transport.emit({
-        type: "input_audio_buffer.speech_started",
-        item_id: "guard",
-        audio_start_ms: 50,
-      });
-      h.transport.emit({
-        type: "conversation.item.input_audio_transcription.completed",
-        item_id: "guard",
-        transcript: "okay to proceed",
-      });
-      await h.gate.settled();
-      expect(h.submitted).toEqual([]);
-      expect(h.gate.confirming()).toBe(true);
+      expect(h.gate.confirming()).toBe(false);
+      h.session.stop("button");
+    });
+
+    it("binds a later onset across mute and dropped frames", async () => {
+      let now = 1_000;
+      const h = confirmationHarness({ playback: "page", now: () => now });
+      await h.live();
+      h.propose();
+      h.transport.emit(audioDelta(100));
+      h.transcript();
+      now = 1_040;
+      expect(h.session.audio(Buffer.alloc(40 * 48)).accepted).toBe(true);
+      h.done();
+      now = 1_100;
+      h.session.played({ id: "a1", ms: 100, drained: true });
+      now = 1_420;
+      h.session.audio(Buffer.alloc(40 * 48));
       // Muted and invalid frames do not advance the written-audio offset.
       h.session.mute(true);
       expect(h.session.audio(Buffer.alloc(40 * 48)).accepted).toBe(false);
       h.session.mute(false);
       expect(h.session.audio(Buffer.alloc(3)).accepted).toBe(false);
       // Ordinary VAD commits do not reset session-cumulative offsets.
-      h.transport.emit({
-        type: "input_audio_buffer.committed",
-        item_id: "early",
-      });
+      h.transport.emit({ type: "input_audio_buffer.committed", item_id: "x" });
       now = 4_000;
       expect(h.session.audio(Buffer.alloc(40 * 48)).accepted).toBe(true);
       now = 5_000;
