@@ -129,7 +129,7 @@ export class VoiceActs implements GateSubmitter<VoiceActRequest> {
       this.#options.changed();
       return {
         ok: true as const,
-        kind: `${request.kind}, sending in ${delay / 1000} seconds unless he says undo`,
+        kind: `${request.kind}, sending in ${delay / 1000} seconds`,
       };
     }
     act.state = "sending";

@@ -4,6 +4,7 @@
 import type { ModelSelection, RuntimeMode } from "@t3tools/contracts";
 
 import { field } from "./fields.logic";
+import { maskSecrets } from "./redact.logic";
 import type { GateProposal } from "./gate.logic";
 import type { HandleTable } from "./handles.logic";
 import {
@@ -274,8 +275,11 @@ async function answerProposal(
   const spoken = question.options.map((option) =>
     normalizeSpoken(field("optionLabel", option.label)),
   );
+  // Masking would read different labels or questions alike ("token=a", "token=b").
+  const masked = (text: string) => maskSecrets(text) !== text;
   if (
     new Set(spoken).size !== spoken.length ||
+    question.options.some((option) => masked(option.label)) ||
     spoken.some((label) => label === "" || /\boption\b/u.test(label) || NUMBER_START.test(label))
   ) {
     return { ok: false, code: "options-ambiguous" };
@@ -285,6 +289,7 @@ async function answerProposal(
   const spokenQuestion = normalizeSpoken(field("question", question.text));
   if (
     question.text.length > QUESTION_READ_MAX ||
+    masked(question.text) ||
     spokenQuestion === "" ||
     /\b(?:option|the text)\b/u.test(spokenQuestion)
   ) {

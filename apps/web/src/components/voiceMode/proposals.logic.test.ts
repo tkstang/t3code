@@ -548,4 +548,26 @@ describe("propose_action", () => {
       ),
     ).toContain("the text 'Exponential with jitter'");
   });
+
+  it("refuses a question or label that masking would change, since replacements could sound alike", async () => {
+    const withText = (text: string, label = "Yes"): VoiceThreadState => ({
+      ...QUESTION,
+      pending: {
+        ...(QUESTION.pending as Extract<VoiceThreadState["pending"], { kind: "question" }>),
+        questions: [{ ...QUESTION_ONE, text, options: [{ label, description: label }] }],
+      },
+    });
+    expect(
+      await readBack(
+        { action: "answer", thread: "t1", answers: [{ options: [1] }] },
+        context({ state: () => withText("Send it to the webhook with token=staging?") }),
+      ),
+    ).toBe("question-not-voice-safe");
+    expect(
+      await readBack(
+        { action: "answer", thread: "t1", answers: [{ options: [1] }] },
+        context({ state: () => withText("Which key?", "api_key=abc123") }),
+      ),
+    ).toBe("options-ambiguous");
+  });
 });

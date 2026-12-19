@@ -36,6 +36,11 @@ export const CONNECT_TIMEOUT_MS = 15_000;
 export const CAPPED_MAX_OUTPUT_TOKENS = 1_024;
 /** A turn starting this soon after the assistant's audio ended may be its echo. */
 const ASSISTANT_ECHO_GUARD_MS = 300;
+/** After a barge-in flush, the assistant counts as audible this much longer. */
+const FLUSH_MARGIN_MS = 500;
+/** After assistant words with an undo word, a turn this soon may echo them. */
+const ASSISTANT_UNDO_ECHO_MS = 3_000;
+const UNDO_WORDS = /\b(?:undo|cancel|revert|take|stop|send)\b/u;
 /** A drained report this close to what was received counts as all played. */
 const PLAYED_TOLERANCE_MS = 50;
 
@@ -286,6 +291,8 @@ class Live {
         text?: string;
         /** It began while the assistant was audible, or too soon after: it may be its echo. */
         overAssistant: boolean;
+        /** Its capture-clock onset, when known. */
+        onset?: number;
         settled: Promise<void>;
         settle: () => void;
       }
@@ -547,11 +554,19 @@ export class VoiceSession {
     }
     if (turn.text === undefined || turn.text === "") return undefined;
     const said = normalizeSpoken(turn.text);
-    const assistant = ` ${normalizeSpoken(this.#live?.assistantText ?? "")} `;
+    const live = this.#live;
+    const assistant = ` ${normalizeSpoken(live?.assistantText ?? "")} `;
+    // An undo word the assistant just said can come back near-verbatim ("undo it" as "undo
+    // that"), so any turn soon after such words may be their echo.
+    const saidUndo = UNDO_WORDS.test(assistant);
+    const soonAfter =
+      live?.assistantEndAt === undefined ||
+      turn.onset === undefined ||
+      turn.onset < live.assistantEndAt + ASSISTANT_UNDO_ECHO_MS;
     return {
       id: turn.id,
       text: turn.text,
-      mayBeEcho: turn.overAssistant || assistant.includes(` ${said} `),
+      mayBeEcho: turn.overAssistant || assistant.includes(` ${said} `) || (saidUndo && soonAfter),
     };
   }
 
@@ -618,6 +633,7 @@ export class VoiceSession {
         const onset = this.#inputOnset(live, event.audio_start_ms ?? undefined, "at");
         live.lastTurn = {
           id: event.item_id,
+          ...(onset === undefined ? {} : { onset }),
           overAssistant:
             [...live.outputs.values()].some((item) => !item.finished) ||
             onset === undefined ||
@@ -867,6 +883,9 @@ export class VoiceSession {
       return;
     }
     this.#options.sink.flush("barge-in");
+    // The flush lands asynchronously and audio already queued still plays: count the assistant
+    // as audible a little longer, so its echo can't pass for Thomas.
+    live.assistantEndAt = this.#now() + FLUSH_MARGIN_MS;
     for (const item of playing) {
       const received = Math.floor(item.receivedBytes / AUDIO_BYTES_PER_MS);
       const end = Math.max(0, Math.min(Math.floor(item.playedMs), received));

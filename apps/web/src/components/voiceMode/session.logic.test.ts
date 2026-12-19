@@ -349,6 +349,39 @@ describe("the voice session (voice design §1, §3)", () => {
       expect(await pending).toEqual({ id: "u1", text: "Undo that.", mayBeEcho: true });
     });
 
+    it("treats a turn soon after a barge-in, or after the assistant said an undo word, as possible echo", async () => {
+      let now = 10_000;
+      const h = harness({ playback: "page", now: () => now });
+      await h.live();
+      h.transport.emit(audioDelta(500));
+      h.transport.emit({
+        type: "response.output_audio_transcript.done",
+        response_id: "resp_1",
+        item_id: "item_9",
+        transcript: "Settled. You can undo it.",
+      });
+      expect(h.session.audio(Buffer.alloc(40 * 48), now).accepted).toBe(true);
+      // Thomas barges in; the flush marks the assistant audible a little longer.
+      h.transport.emit({
+        type: "input_audio_buffer.speech_started",
+        item_id: "u1",
+        audio_start_ms: 0,
+      });
+      now = 10_200;
+      expect(h.session.audio(Buffer.alloc(40 * 48), now).accepted).toBe(true);
+      h.transport.emit({
+        type: "input_audio_buffer.speech_started",
+        item_id: "u2",
+        audio_start_ms: 40,
+      });
+      h.transport.emit({
+        type: "conversation.item.input_audio_transcription.completed",
+        item_id: "u2",
+        transcript: "Undo that.",
+      });
+      expect(await h.session.latestUserTurn()).toMatchObject({ id: "u2", mayBeEcho: true });
+    });
+
     it("dates a frame by its capture time, so a late delivery can't make speech look later", async () => {
       let now = 10_000;
       const h = confirmationHarness({ playback: "page", now: () => now });
