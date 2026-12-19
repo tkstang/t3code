@@ -375,7 +375,7 @@ export class ReadBackGate<R> {
     const result = await this.#submitter.submitConfirmed(proposal.request);
     this.#note(
       result.ok === true
-        ? `Confirmed by Thomas: ${result.kind}. Tell him briefly; he can say undo.`
+        ? `Confirmed by Thomas: ${result.kind}. Tell him briefly.`
         : result.ok === "unknown"
           ? `Confirmed by Thomas, but it's unknown whether T3 received it: ${result.kind}. Tell him to check in T3; it won't be sent again.`
           : `Confirmed, but it wasn't sent: ${result.code}. Tell Thomas nothing was sent.`,

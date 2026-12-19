@@ -345,7 +345,8 @@ describe("the voice session (voice design §1, §3)", () => {
         item_id: "u1",
         transcript: "Undo that.",
       });
-      expect(await pending).toEqual({ id: "u1", text: "Undo that." });
+      // Its onset is unknown (no audio was appended), so it may be the assistant's echo.
+      expect(await pending).toEqual({ id: "u1", text: "Undo that.", mayBeEcho: true });
     });
 
     it("dates a frame by its capture time, so a late delivery can't make speech look later", async () => {

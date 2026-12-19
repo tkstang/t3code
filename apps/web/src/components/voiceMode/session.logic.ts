@@ -14,6 +14,7 @@ import {
   type RealtimeTransport,
   type ServerEvent,
 } from "./realtime.logic";
+import { normalizeSpoken } from "./readback.logic";
 import { redact } from "./redact.logic";
 import { SpendMeter } from "./spend.logic";
 
@@ -33,6 +34,8 @@ export const SESSION_LIMIT_MS = 30 * 60_000;
 export const CONNECT_TIMEOUT_MS = 15_000;
 /** A capped session bounds each response so the estimate holds (§1 Spend). */
 export const CAPPED_MAX_OUTPUT_TOKENS = 1_024;
+/** A turn starting this soon after the assistant's audio ended may be its echo. */
+const ASSISTANT_ECHO_GUARD_MS = 300;
 /** A drained report this close to what was received counts as all played. */
 const PLAYED_TOLERANCE_MS = 50;
 
@@ -277,7 +280,20 @@ class Live {
   readonly outputs = new Map<string, OutputItem>();
   readonly captions = new Map<string, { id: string; text: string }>();
   /** Thomas's latest speech turn, and its transcript once it completes ('' when it failed). */
-  lastTurn: { id: string; text?: string; settled: Promise<void>; settle: () => void } | undefined;
+  lastTurn:
+    | {
+        id: string;
+        text?: string;
+        /** It began while the assistant was audible, or too soon after: it may be its echo. */
+        overAssistant: boolean;
+        settled: Promise<void>;
+        settle: () => void;
+      }
+    | undefined;
+  /** When the assistant's audio last finished playing. */
+  assistantEndAt: number | undefined = undefined;
+  /** The assistant's latest words, to tell its echo from Thomas. */
+  assistantText = "";
   outputSeq = 0;
   captionSeq = 0;
   readonly timers: ReturnType<typeof setTimeout>[] = [];
@@ -510,9 +526,15 @@ export class VoiceSession {
    * What Thomas said in his latest speech turn, waiting up to `waitMs` for its transcription,
    * which can finish after the model has already answered the turn. Undefined when unknown.
    */
-  async latestUserTurn(
-    waitMs = 2_000,
-  ): Promise<{ readonly id: string; readonly text: string } | undefined> {
+  async latestUserTurn(waitMs = 2_000): Promise<
+    | {
+        readonly id: string;
+        readonly text: string;
+        /** Started over or right after the assistant's audio, or its words are the assistant's. */
+        readonly mayBeEcho: boolean;
+      }
+    | undefined
+  > {
     const turn = this.#live?.lastTurn;
     if (turn === undefined) return undefined;
     if (turn.text === undefined) {
@@ -523,9 +545,14 @@ export class VoiceSession {
       ]);
       clearTimeout(timer);
     }
-    return turn.text === undefined || turn.text === ""
-      ? undefined
-      : { id: turn.id, text: turn.text };
+    if (turn.text === undefined || turn.text === "") return undefined;
+    const said = normalizeSpoken(turn.text);
+    const assistant = ` ${normalizeSpoken(this.#live?.assistantText ?? "")} `;
+    return {
+      id: turn.id,
+      text: turn.text,
+      mayBeEcho: turn.overAssistant || assistant.includes(` ${said} `),
+    };
   }
 
   #turnHeard(live: Live, itemId: string, text: string): void {
@@ -588,7 +615,17 @@ export class VoiceSession {
       case "input_audio_buffer.speech_started": {
         this.#touch(live);
         const settled = Promise.withResolvers<void>();
-        live.lastTurn = { id: event.item_id, settled: settled.promise, settle: settled.resolve };
+        const onset = this.#inputOnset(live, event.audio_start_ms ?? undefined, "at");
+        live.lastTurn = {
+          id: event.item_id,
+          overAssistant:
+            [...live.outputs.values()].some((item) => !item.finished) ||
+            onset === undefined ||
+            (live.assistantEndAt !== undefined &&
+              onset < live.assistantEndAt + ASSISTANT_ECHO_GUARD_MS),
+          settled: settled.promise,
+          settle: settled.resolve,
+        };
         live.tools.gate?.speechStarted(
           event.item_id,
           this.#inputOnset(live, event.audio_start_ms ?? undefined, "at"),
@@ -804,6 +841,7 @@ export class VoiceSession {
       (item.drained && item.playedMs + PLAYED_TOLERANCE_MS >= received)
     ) {
       item.finished = true;
+      if (this.#live !== undefined) this.#live.assistantEndAt = this.#now();
     }
   }
 
@@ -862,6 +900,7 @@ export class VoiceSession {
     // Retain the redactor's bounded lookahead so a credential crossing the
     // display limit is masked before clipping. No unbounded transcript.
     caption.text = (delta ? caption.text + text : text).slice(0, 8000);
+    if (role === "assistant") live.assistantText = caption.text;
     if (live.captions.size > 12) live.captions.delete(live.captions.keys().next().value!);
     this.#options.sink.caption({
       id: caption.id,

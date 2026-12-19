@@ -280,6 +280,16 @@ async function answerProposal(
   ) {
     return { ok: false, code: "options-ambiguous" };
   }
+  // The question runs until "option" (a choice) or "the text" (free text), so it may contain
+  // neither, and must be read whole.
+  const spokenQuestion = normalizeSpoken(field("question", question.text));
+  if (
+    question.text.length > QUESTION_READ_MAX ||
+    spokenQuestion === "" ||
+    /\b(?:option|the text)\b/u.test(spokenQuestion)
+  ) {
+    return { ok: false, code: "question-not-voice-safe" };
+  }
   if (answers.some((answer) => /\boption\b/u.test(normalizeSpoken(answer.text ?? "")))) {
     return { ok: false, code: "text-sounds-like-an-option" };
   }
@@ -289,7 +299,7 @@ async function answerProposal(
   const chosen = built.value.words
     .map((words) =>
       "text" in words
-        ? quoted(words.text, false)
+        ? `the text ${quoted(words.text, false)}`
         : words.options
             .map(
               (option) =>
@@ -298,7 +308,10 @@ async function answerProposal(
             .join(", and "),
     )
     .join(", then ");
-  const readBack = closed(`${thread.head}: ${chosen}.`);
+  // The question is read too: a replacement with the same choices must not take this yes.
+  const readBack = closed(
+    `${thread.head}, the question ${quoted(field("question", question.text), false)}: ${chosen}.`,
+  );
   if (thread.heardAsAnother(readBack)) return { ok: false, code: "target-ambiguous" };
   const { requestId } = pending;
   const signature = questionSignature(state);
@@ -440,6 +453,9 @@ async function launchProposal(
     },
   };
 }
+
+/** A question read back whole, at most this long; a longer one is answered in T3. */
+const QUESTION_READ_MAX = 300;
 
 /** A spoken label starting like a number could run on from the option number before it. */
 const NUMBER_START =

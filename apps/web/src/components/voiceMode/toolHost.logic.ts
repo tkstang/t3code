@@ -243,7 +243,9 @@ export interface ToolHostActing {
   /** What Thomas said in his latest turn, once transcribed. */
   readonly lastUserTurn: (
     waitMs?: number,
-  ) => Promise<{ readonly id: string; readonly text: string } | undefined>;
+  ) => Promise<
+    { readonly id: string; readonly text: string; readonly mayBeEcho?: boolean } | undefined
+  >;
   readonly launchTarget: ProposalContext["launchTarget"];
   readonly skills: () => readonly string[];
 }
@@ -317,7 +319,13 @@ export function createToolHost(options: ToolHostOptions): VoiceTools & {
         // turn undoes once.
         const proposals = acting.gate.proposalCount();
         const turn = await acting.lastUserTurn();
-        if (turn === undefined || turn.id === undoneTurn || !asksToUndo(turn.text))
+        // A turn over (or just after) the assistant's audio, or in its words, may be its echo.
+        if (
+          turn === undefined ||
+          turn.id === undoneTurn ||
+          turn.mayBeEcho === true ||
+          !asksToUndo(turn.text)
+        )
           return { error: "undo-not-asked" };
         if ((await acting.lastUserTurn(0))?.id !== turn.id) return { error: "undo-not-asked" };
         // After the last await, with nothing in between and the undo: while it waited a proposal

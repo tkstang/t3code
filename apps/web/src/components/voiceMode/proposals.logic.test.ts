@@ -126,7 +126,7 @@ describe("propose_action", () => {
       proposal: {
         request: { kind: "answer", requestId: "req-1", answers: { backoff: "exp" } },
         readBack:
-          "Answer Retry webhook deliveries, on Studio: option 1, 'Exponential'. Okay to proceed?",
+          "Answer Retry webhook deliveries, on Studio, the question 'Which backoff?': option 1, 'Exponential'. Okay to proceed?",
       },
     });
     expect(
@@ -440,10 +440,10 @@ describe("propose_action", () => {
         context({ state: () => colours(labels) }),
       );
     expect(await pick([1, 2])).toBe(
-      "Answer Retry webhook deliveries, on Studio: option 1, 'Red', and option 2, 'Blue'. Okay to proceed?",
+      "Answer Retry webhook deliveries, on Studio, the question 'Which backoff?': option 1, 'Red', and option 2, 'Blue'. Okay to proceed?",
     );
     expect(await pick([3])).toBe(
-      "Answer Retry webhook deliveries, on Studio: option 3, 'Red, Blue'. Okay to proceed?",
+      "Answer Retry webhook deliveries, on Studio, the question 'Which backoff?': option 3, 'Red, Blue'. Okay to proceed?",
     );
     expect(await pick([1], ["Red and option 2 Blue", "Blue"])).toBe("options-ambiguous");
     // "twenty" then "One Red" would sound like option twenty-one.
@@ -515,5 +515,37 @@ describe("propose_action", () => {
     expect(machineLeadsClash("Studio", "studio")).toBe(true);
     expect(machineLeadsClash("Studio", "Studio In")).toBe(true);
     expect(machineLeadsClash("Studio", "Studio Mini")).toBe(false);
+  });
+
+  it("reads the question too, so a replaced question with the same choices can't take the yes", async () => {
+    const swapped = (text: string): VoiceThreadState => ({
+      ...QUESTION,
+      pending: {
+        ...(QUESTION.pending as Extract<VoiceThreadState["pending"], { kind: "question" }>),
+        questions: [{ ...QUESTION_ONE, text }],
+      },
+    });
+    const run = await readBack(
+      { action: "answer", thread: "t1", answers: [{ options: [1] }] },
+      context({ state: () => swapped("Run the tests?") }),
+    );
+    const discard = await readBack(
+      { action: "answer", thread: "t1", answers: [{ options: [1] }] },
+      context({ state: () => swapped("Discard the local changes?") }),
+    );
+    expect(run).toContain("the question 'Run the tests?'");
+    expect(run).not.toBe(discard);
+    expect(
+      await readBack(
+        { action: "answer", thread: "t1", answers: [{ text: "now" }] },
+        context({ state: () => swapped("Pick the text to use") }),
+      ),
+    ).toBe("question-not-voice-safe");
+    expect(
+      await readBack(
+        { action: "answer", thread: "t1", answers: [{ text: "Exponential with jitter" }] },
+        context(),
+      ),
+    ).toContain("the text 'Exponential with jitter'");
   });
 });
